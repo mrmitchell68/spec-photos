@@ -1,8 +1,8 @@
 /* Spec Photos app service worker: lets the app open with no signal.
    Its own files: network first, saved copy when offline. Google sign-in library: saved copy first (the version is fixed).
    Uploads, sign-in and Google Drive traffic are never touched. */
-const VERSION = 'spec-photos-v1';
-const SHELL = ['./', './index.html', './manifest.webmanifest'];
+const VERSION = 'spec-photos-v2';
+const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 const SDK = 'https://www.gstatic.com/firebasejs/';
 
 self.addEventListener('install', (event) => {
