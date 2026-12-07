@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#111111">
+<meta name="robots" content="noindex,nofollow">
+<title>Spec Photos</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="/tooling-job-log/icons/favicon-64.png">
+<link rel="apple-touch-icon" href="/tooling-job-log/icons/apple-touch-icon.png">
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#111;color:#fff}
+.screen{display:none;min-height:100vh;flex-direction:column}.screen.on{display:flex}
+#cam{position:fixed;inset:0;touch-action:none;background:#000;overflow:hidden}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .15s}
+#ring{position:absolute;width:76px;height:76px;margin:-38px 0 0 -38px;border:3px solid #ffd54a;border-radius:50%;pointer-events:none;opacity:0;transition:opacity .2s,transform .2s;z-index:2}
+#ring.on{opacity:1;transform:scale(.8)}#ring.ok{border-color:#34a853}
+#topbar{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;gap:8px;padding:12px;padding-top:max(12px,env(safe-area-inset-top));z-index:3}
+#topbar .mid{display:flex;gap:8px}
+#partTag{position:absolute;top:70px;left:12px;right:12px;z-index:3;text-align:center;pointer-events:none}
+#partTag span{background:#000a;padding:6px 12px;border-radius:14px;font-size:14px}
+#strip{position:absolute;bottom:130px;left:0;right:0;display:flex;gap:6px;overflow-x:auto;padding:0 10px;z-index:3}
+#strip img{height:56px;width:56px;object-fit:cover;border-radius:6px;border:2px solid #fff;flex:none}
+#controls{position:absolute;bottom:0;left:0;right:0;height:120px;padding-bottom:env(safe-area-inset-bottom);display:flex;align-items:center;justify-content:space-around;z-index:3;background:linear-gradient(transparent,#000a)}
+#shutter{width:84px;height:84px;border-radius:50%;border:6px solid #fff;background:#fff3;position:relative;padding:0}
+#shutter:active{background:#fff8}#shutter.wait{border-color:#ffd54a;background:#ffd54a55}
+#badge{position:absolute;top:-8px;right:-8px;background:#e33;color:#fff;border-radius:12px;min-width:24px;padding:2px 6px;font-weight:700;display:none}
+button{font:inherit;border:0;border-radius:10px;padding:12px 16px;background:#333;color:#fff}
+button:disabled{opacity:.5}
+.pri{background:#1a73e8;font-weight:700}.wide{width:100%;font-size:18px;padding:16px}
+.tog{background:#000a;font-size:14px;padding:10px 12px;display:none}.tog.act{background:#ffd54a;color:#000;font-weight:700}
+.pad{padding:16px;padding-top:max(16px,env(safe-area-inset-top));gap:12px;display:flex;flex-direction:column}
+#grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+#grid div{position:relative}#grid img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px;display:block}
+#grid button{position:absolute;top:4px;right:4px;padding:2px 9px;border-radius:50%;background:#000b;font-size:18px}
+input{font:inherit;font-size:18px;padding:14px;border-radius:10px;border:1px solid #555;background:#222;color:#fff;width:100%}
+#bar{height:14px;background:#333;border-radius:7px;overflow:hidden;display:none}#bar div{height:100%;width:0;background:#34a853;transition:width .2s}
+#msg,#signMsg{min-height:1.4em}
+#banner{display:none;position:fixed;top:0;left:0;right:0;z-index:99;background:#b3261e;color:#fff;padding:12px 44px 12px 12px;font-size:15px}
+#banner.on{display:block}#bannerX{position:absolute;top:4px;right:4px;background:none;font-size:22px;padding:4px 10px}
+#camMsg{display:none;position:absolute;top:40%;left:16px;right:16px;z-index:4;background:#000c;padding:16px;border-radius:10px;text-align:center}
+#camMsg.on{display:block}a{color:#8ab4f8}.err{color:#f88}.muted{color:#999;font-size:14px}
+#zoomWrap{position:absolute;left:20px;right:20px;bottom:200px;z-index:3;display:none;align-items:center;gap:8px;color:#fff;font-weight:700}
+#zoomWrap input{flex:1;padding:0;background:none;border:0}
+#newpart{display:none;padding:14px;background:#3a2f00;border:1px solid #e0b000;border-radius:12px}
+#newpart button{display:block;width:100%;margin-top:8px;text-align:left}
+#newpart button.go{background:#e8710a;font-weight:700;text-align:center}#newpart button.no{text-align:center}
+.gbtn{display:flex;align-items:center;justify-content:center;gap:10px;background:#fff;color:#222;font-weight:700}
+.gbtn b{font-size:20px;color:#4285f4}
+.foot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px}
+.install{display:none;background:#188038;font-weight:700}
+@media (orientation:landscape){
+ #controls{top:0;bottom:0;left:auto;right:0;width:120px;height:auto;flex-direction:column;background:linear-gradient(90deg,transparent,#000a)}
+ #strip{bottom:10px;right:130px}
+ #zoomWrap{bottom:80px;right:140px}
+}
+</style></head><body>
+
+<div id="banner" role="alert"><span id="bannerTxt"></span><button id="bannerX" type="button">×</button></div>
+
+<section id="signIn" class="screen pad">
+  <h1 style="margin:24px 0 4px">📷 Spec Photos</h1>
+  <div class="muted">Photos go to your Spec Photos folder in Google Drive, one folder per part.</div>
+  <div style="flex:1;max-height:80px"></div>
+  <button id="signBtn" class="gbtn wide"><b>G</b> Sign in with Google</button>
+  <button id="signOther" class="wide" style="display:none">Use a different Google account</button>
+  <div id="signMsg"></div>
+  <button class="install wide">📲 Install as app</button>
+</section>
+
+<section id="cam" class="screen">
+  <video id="video" playsinline autoplay muted></video>
+  <div id="ring"></div>
+  <div id="flash"></div>
+  <div id="topbar">
+    <button id="galBtn">🖼️ Gallery</button>
+    <span class="mid"><button id="torch" class="tog">🔦 Light</button><button id="hq" class="tog">HQ</button></span>
+    <button id="doneTop" class="pri">Done</button>
+  </div>
+  <div id="partTag"></div>
+  <div id="camMsg"></div>
+  <input id="gal" type="file" accept="image/*" multiple hidden>
+  <div id="zoomWrap">🔍<input id="zoom" type="range" min="1" max="1" step="0.1" value="1"><span id="zoomVal">1x</span></div>
+  <div id="strip"></div>
+  <div id="controls">
+    <span style="width:70px"></span>
+    <button id="shutter" aria-label="Take photo"><span id="badge">0</span></button>
+    <button id="done" class="pri" style="width:70px">Done</button>
+  </div>
+</section>
+
+<section id="review" class="screen pad">
+  <div style="display:flex;justify-content:space-between;align-items:center">
+    <h2 id="revTitle" style="margin:0">Review</h2><button id="back">📷 Shoot more</button>
+  </div>
+  <div id="grid"></div>
+  <input id="part" list="parts" placeholder="Part number or name" autocomplete="off">
+  <datalist id="parts"></datalist>
+  <div id="newpart"></div>
+  <div id="bar"><div></div></div>
+  <button id="upload" class="pri wide">⬆ Upload</button>
+  <div id="msg"></div>
+  <button class="install wide">📲 Install as app</button>
+  <div class="foot"><span id="who" class="muted"></span><button id="signOut" style="background:none;color:#8ab4f8;padding:8px 0">Sign out</button></div>
+</section>
+
+<script type="module">
+/* ---------- settings ---------- */
+var API_URL = 'https://script.google.com/macros/s/AKfycbzZhfG4_W7a8hduNiqqUc7HDSWd6AHH0cunM_culXl-u4lFacQjityzqfEdnEv21I_u8w/exec';
+var OWNER = 'mrmitchell68@gmail.com';
+var FIREBASE = { apiKey: 'AIzaSyAlq2gpHBKFWHbS2axqpQiuv5SR0qf5-aI', authDomain: 'tooling-job-log.firebaseapp.com', projectId: 'tooling-job-log', appId: '1:693994162168:web:5c9c79f3871a254de6780d' };
+var FB_SDK = 'https://www.gstatic.com/firebasejs/12.19.0/';
+var MAX = 2400, QUALITY = 0.85;
+var RETRY_WAITS = [2000, 5000];
+
+// Each waiting photo: {id: one-time id, blob: JPEG, url: preview address}
+var photos = [], known = [], knownLoaded = false;
+var stream = null, track = null, caps = {}, grabber = null, busy = false, shooting = false, torchOn = false;
+var F = null, auth = null, user = null, ready = false;
+var $ = function (id) { return document.getElementById(id); };
+
+function banner(t) { $('bannerTxt').textContent = t; $('banner').classList.add('on'); }
+window.addEventListener('error', function (e) { banner('Error: ' + (e.message || e)); });
+window.addEventListener('unhandledrejection', function (e) { banner('Error: ' + ((e.reason && e.reason.message) || e.reason)); });
+function pref(name, v) { try { if (v === undefined) return localStorage.getItem(name); localStorage.setItem(name, v); } catch (e) { return null; } }
+function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+function signMsg(t, err) { $('signMsg').className = err ? 'err' : ''; $('signMsg').textContent = t; }
+function camMsg(t) { $('camMsg').textContent = t; $('camMsg').classList.toggle('on', !!t); }
+function msg(t, err) { $('msg').className = err ? 'err' : ''; $('msg').textContent = t; }
+
+function show(id) {
+  ['signIn', 'cam', 'review'].forEach(function (s) { $(s).classList.toggle('on', s === id); });
+  if (id === 'cam') { startCam(); paintPartTag(); } else stopCam();
+  if (id === 'review') renderReview();
+}
+function current() { return ['signIn', 'cam', 'review'].filter(function (s) { return $(s).classList.contains('on'); })[0]; }
+
+/* ---------- Google sign-in (Firebase Auth; stays signed in on this phone) ---------- */
+var AUTH_HELP = {
+  'auth/unauthorized-domain': 'Google sign-in is not set up for this site yet (Firebase: add mrmitchell68.github.io to Authorized domains).',
+  'auth/operation-not-allowed': 'Google sign-in is turned off in Firebase (Authentication → Sign-in method → Google).',
+  'auth/network-request-failed': 'No signal. Try again when the phone is online.',
+  'auth/too-many-requests': 'Too many tries. Wait a minute and try again.',
+  'auth/user-disabled': 'This account is disabled.'
+};
+function authText(e) { return AUTH_HELP[e && e.code] || (e && e.message || String(e)).replace(/^Firebase:\s*/, ''); }
+function isOwner(u) { return !!u && String(u.email || '').toLowerCase() === OWNER; }
+
+async function startAuth() {
+  try {
+    var app = await import(FB_SDK + 'firebase-app.js');
+    F = await import(FB_SDK + 'firebase-auth.js');
+    auth = F.initializeAuth(app.initializeApp(FIREBASE, 'spec-photos'), {
+      persistence: [F.indexedDBLocalPersistence, F.browserLocalPersistence],
+      popupRedirectResolver: F.browserPopupRedirectResolver
+    });
+  } catch (e) {
+    show('signIn'); $('signBtn').disabled = true;
+    signMsg('Could not load Google sign-in (no signal?). Close the app and open it again when online.', true);
+    return;
+  }
+  F.getRedirectResult(auth).catch(function (e) { signMsg(authText(e), true); });
+  F.onAuthStateChanged(auth, function (u) {
+    user = u;
+    if (!u) {
+      ready = false; $('signOther').style.display = 'none'; show('signIn');
+      if ($('signMsg').textContent === 'Loading…') signMsg('');
+      return;
+    }
+    if (!isOwner(u)) {
+      ready = false; show('signIn');
+      signMsg('Signed in as ' + (u.email || 'unknown') + '. Only ' + OWNER + ' can upload.', true);
+      $('signOther').style.display = 'block';
+      return;
+    }
+    $('who').textContent = u.email;
+    signMsg(''); $('signOther').style.display = 'none';
+    var first = !ready; ready = true;
+    if (first) { loadParts(); show(photos.length ? 'review' : 'cam'); if (photos.length) msg(photos.length + ' photo' + (photos.length > 1 ? 's were' : ' was') + ' still waiting from last time.'); }
+  });
+}
+async function signIn(pick) {
+  if (!auth) return;
+  var p = new F.GoogleAuthProvider();
+  p.setCustomParameters(pick ? { prompt: 'select_account' } : { login_hint: OWNER, prompt: 'select_account' });
+  signMsg('Opening Google…');
+  try { await F.signInWithPopup(auth, p); signMsg(''); }
+  catch (e) {
+    if (e && /popup-blocked|operation-not-supported|web-storage-unsupported/.test(e.code || '')) {
+      try { await F.signInWithRedirect(auth, p); return; } catch (e2) { e = e2; }
+    }
+    if (e && /popup-closed-by-user|cancelled-popup-request/.test(e.code || '')) { signMsg(''); return; }
+    signMsg(authText(e), true);
+  }
+}
+async function signOut() {
+  if (busy) return;
+  if (photos.length && !confirmLeave()) return;
+  if (auth) await F.signOut(auth);
+}
+function confirmLeave() { return window.confirm(photos.length + ' photo' + (photos.length > 1 ? 's are' : ' is') + ' not uploaded yet. They stay on this phone. Sign out anyway?'); }
+function token(force) { return user ? user.getIdToken(!!force) : Promise.reject(Object.assign(new Error('Not signed in'), { auth: true })); }
+
+/* ---------- talking to the Spec Photos script ---------- */
+async function call(body, retried) {
+  body.idToken = await token(retried);
+  var r = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
+  var j = await r.json();
+  if (j.ok) return j;
+  if (j.auth && !retried && /expired/i.test(j.error || '')) return call(body, true);   // fresh token, once
+  var e = new Error(j.error || 'Upload failed'); e.final = true; e.auth = !!j.auth; throw e;
+}
+function loadParts() {
+  call({ action: 'parts' }).then(function (j) { fillParts(j.parts || []); })
+    .catch(function (e) { if (e.auth) banner(e.message); });
+}
+function fillParts(list) {
+  known = list; knownLoaded = true;
+  var dl = $('parts'); dl.innerHTML = '';
+  list.forEach(function (n) { var o = document.createElement('option'); o.value = n; dl.appendChild(o); });
+}
+
+/* ---------- waiting photos are kept on this phone until they upload ---------- */
+var idbP = null;
+function idb() {
+  if (idbP) return idbP;
+  idbP = new Promise(function (resolve, reject) {
+    var r = indexedDB.open('specPhotosApp', 1);
+    r.onupgradeneeded = function () { r.result.createObjectStore('q', { keyPath: 'id' }); };
+    r.onsuccess = function () { resolve(r.result); };
+    r.onerror = function () { reject(r.error); };
+  });
+  return idbP;
+}
+function store(mode, work) {
+  return idb().then(function (d) {
+    return new Promise(function (resolve, reject) {
+      var t = d.transaction('q', mode), out = work(t.objectStore('q'));
+      t.oncomplete = function () { resolve(out && out.result); };
+      t.onerror = t.onabort = function () { reject(t.error); };
+    });
+  });
+}
+function keep(p) { try { return store('readwrite', function (s) { s.put({ id: p.id, blob: p.blob, at: Date.now() }); }).catch(function () {}); } catch (e) { return Promise.resolve(); } }
+function forget(id) { try { return store('readwrite', function (s) { s.delete(id); }).catch(function () {}); } catch (e) { return Promise.resolve(); } }
+function restore() {
+  try {
+    return store('readonly', function (s) { return s.getAll(); }).then(function (rows) {
+      (rows || []).sort(function (a, b) { return a.at - b.at; }).forEach(function (r) {
+        if (r && r.id && r.blob) photos.push({ id: r.id, blob: r.blob, url: URL.createObjectURL(r.blob) });
+      });
+      syncStrip();
+    }).catch(function () {});
+  } catch (e) { return Promise.resolve(); }
+}
+function newId() {
+  var a = new Uint8Array(12), s = '';
+  crypto.getRandomValues(a);
+  for (var i = 0; i < a.length; i++) s += ('0' + a[i].toString(16)).slice(-2);
+  return 'a' + s;
+}
+
+/* ---------- camera ---------- */
+function startCam() {
+  if (stream) return;
+  camMsg('');
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { camMsg('Live camera not available here. Use 🖼️ Gallery.'); return; }
+  navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } })
+    .then(function (s) {
+      if (current() !== 'cam') { s.getTracks().forEach(function (t) { t.stop(); }); return; }
+      stream = s; $('video').srcObject = s; setupTrack(s);
+    })
+    .catch(function (e) { camMsg('Camera blocked (' + (e.name || e.message) + '). Allow camera access for this app in your phone settings, or use 🖼️ Gallery.'); });
+}
+function stopCam() {
+  if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+  stream = null; track = null; grabber = null; torchOn = false; $('torch').classList.remove('act');
+}
+function apply(c) { return track ? track.applyConstraints({ advanced: [c] }).catch(function () {}) : Promise.resolve(); }
+function hqOn() { return !!grabber && pref('specHq') !== '0'; }
+function setupTrack(s) {
+  track = s.getVideoTracks()[0];
+  try { caps = track.getCapabilities ? track.getCapabilities() : {}; } catch (e) { caps = {}; }
+  if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0) apply({ focusMode: 'continuous' });
+  // Real still photos (the phone focuses, then shoots) when the browser offers it; otherwise a frame of the preview.
+  try { grabber = ('ImageCapture' in window) ? new ImageCapture(track) : null; } catch (e) { grabber = null; }
+  $('hq').style.display = grabber ? 'block' : 'none'; paintHq();
+  $('torch').style.display = caps.torch ? 'block' : 'none';
+  if (caps.zoom) {
+    var z = $('zoom'); z.min = caps.zoom.min; z.max = caps.zoom.max; z.step = caps.zoom.step || 0.1; z.value = caps.zoom.min;
+    $('zoomVal').textContent = (+z.value).toFixed(1) + 'x';
+    $('zoomWrap').style.display = 'flex';
+  } else $('zoomWrap').style.display = 'none';
+}
+function paintHq() { $('hq').classList.toggle('act', hqOn()); $('hq').textContent = hqOn() ? 'HQ on' : 'HQ off'; }
+function paintPartTag() {
+  var p = $('part').value.trim(), t = $('partTag'); t.innerHTML = '';
+  if (p) { var s = document.createElement('span'); s.textContent = p; t.appendChild(s); }
+}
+function setZoom(v) {
+  if (!caps.zoom) return;
+  v = Math.max(caps.zoom.min, Math.min(caps.zoom.max, v));
+  $('zoom').value = v; $('zoomVal').textContent = (+v).toFixed(1) + 'x'; apply({ zoom: +v });
+}
+var ringTimer = 0;
+function focusAt(e) {
+  var v = $('video'), r = v.getBoundingClientRect(), ring = $('ring');
+  ring.style.left = (e.clientX - r.left) + 'px'; ring.style.top = (e.clientY - r.top) + 'px';
+  ring.classList.remove('ok'); ring.classList.add('on');
+  clearTimeout(ringTimer);
+  var can = caps.focusMode && caps.focusMode.length;
+  var mode = can && caps.focusMode.indexOf('single-shot') >= 0 ? 'single-shot' : 'continuous';
+  var done = can ? apply({ pointsOfInterest: [{ x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }], focusMode: mode }) : Promise.resolve();
+  done.then(function () { return wait(700); }).then(function () {
+    ring.classList.add('ok');
+    ringTimer = setTimeout(function () {
+      ring.classList.remove('on');
+      if (can && caps.focusMode.indexOf('continuous') >= 0) apply({ focusMode: 'continuous' });
+    }, 2500);
+  });
+}
+
+function toBlob(src, w, h) {
+  return new Promise(function (resolve, reject) {
+    var s = Math.min(1, MAX / Math.max(w, h)), c = document.createElement('canvas');
+    c.width = Math.round(w * s); c.height = Math.round(h * s);
+    c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+    c.toBlob(function (b) { c.width = c.height = 1; b ? resolve(b) : reject(new Error('Could not prepare the photo')); }, 'image/jpeg', QUALITY);
+  });
+}
+function blobToJpeg(blob) {
+  return new Promise(function (resolve, reject) {
+    var url = URL.createObjectURL(blob), im = new Image();
+    im.onload = function () { toBlob(im, im.naturalWidth, im.naturalHeight).then(resolve, reject).then(function () { URL.revokeObjectURL(url); }); };
+    im.onerror = function () { URL.revokeObjectURL(url); reject(new Error('Could not read that picture')); };
+    im.src = url;
+  });
+}
+function frameJpeg() { var v = $('video'); return toBlob(v, v.videoWidth, v.videoHeight); }
+// A still photo that takes longer than 5 s, or fails, falls back to a frame of the preview so a shot is never lost.
+function stillJpeg() {
+  var timeout = new Promise(function (_, rej) { setTimeout(function () { rej(new Error('slow')); }, 5000); });
+  return Promise.race([grabber.takePhoto(), timeout]).then(blobToJpeg).catch(function () { return frameJpeg(); });
+}
+function addPhoto(blob) {
+  var p = { id: newId(), blob: blob, url: URL.createObjectURL(blob) };
+  photos.push(p); syncStrip();
+  return keep(p);
+}
+function shoot() {
+  var v = $('video');
+  if (!v.videoWidth) { camMsg('Camera not ready. Use 🖼️ Gallery or allow camera access.'); return; }
+  if (shooting) return;
+  shooting = true; $('shutter').classList.add('wait');
+  $('flash').style.opacity = 1; setTimeout(function () { $('flash').style.opacity = 0; }, 90);
+  if (navigator.vibrate) navigator.vibrate(30);
+  (hqOn() ? stillJpeg() : frameJpeg()).then(addPhoto)
+    .catch(function (e) { banner('Photo not taken: ' + (e.message || e)); })
+    .then(function () { shooting = false; $('shutter').classList.remove('wait'); });
+}
+
+/* ---------- thumbnails + review ---------- */
+function syncStrip() {
+  var st = $('strip'); st.innerHTML = '';
+  photos.forEach(function (p) { var im = new Image(); im.src = p.url; st.appendChild(im); });
+  if (st.lastChild) st.lastChild.scrollIntoView({ inline: 'end' });
+  $('badge').textContent = photos.length; $('badge').style.display = photos.length ? 'block' : 'none';
+}
+function renderReview() {
+  var g = $('grid'); g.innerHTML = '';
+  photos.forEach(function (p) {
+    var d = document.createElement('div'), im = new Image(), x = document.createElement('button');
+    im.src = p.url; x.textContent = '×'; x.disabled = busy; x.setAttribute('aria-label', 'Remove photo');
+    x.onclick = function () {
+      if (busy) return; var i = photos.indexOf(p); if (i < 0) return;
+      photos.splice(i, 1); URL.revokeObjectURL(p.url); forget(p.id); syncStrip(); renderReview();
+    };
+    d.appendChild(im); d.appendChild(x); g.appendChild(d);
+  });
+  $('revTitle').textContent = 'Review (' + photos.length + ')';
+  $('upload').textContent = '⬆ Upload ' + photos.length + ' photo' + (photos.length === 1 ? '' : 's');
+  $('upload').disabled = !photos.length || busy;
+  $('signOut').disabled = busy;
+}
+
+/* ---------- new-part check ---------- */
+function isKnown(part) { var k = part.toLowerCase(); return known.some(function (n) { return n.trim().toLowerCase() === k; }); }
+function similar(part) {
+  var k = part.toLowerCase(), first = k.split(/\s+/)[0];
+  return known.filter(function (n) { var m = n.trim().toLowerCase(); return m.indexOf(k) >= 0 || k.indexOf(m) >= 0 || m.split(/\s+/)[0] === first; }).slice(0, 4);
+}
+function hideNewPart() { $('newpart').style.display = 'none'; $('newpart').innerHTML = ''; }
+function askNewPart(part) {
+  var box = $('newpart'); box.innerHTML = '';
+  var t = document.createElement('div'); t.textContent = '"' + part + '" is not an existing part.'; box.appendChild(t);
+  var like = similar(part);
+  if (like.length) {
+    var h = document.createElement('div'); h.style.marginTop = '8px'; h.textContent = 'Did you mean:'; box.appendChild(h);
+    like.forEach(function (n) {
+      var b = document.createElement('button'); b.textContent = n;
+      b.onclick = function () { $('part').value = n; savePart(); hideNewPart(); upload(true); };
+      box.appendChild(b);
+    });
+  }
+  var go = document.createElement('button'); go.className = 'go'; go.textContent = 'Create new part "' + part + '"';
+  go.onclick = function () { hideNewPart(); upload(true); }; box.appendChild(go);
+  var no = document.createElement('button'); no.className = 'no'; no.textContent = 'Cancel'; no.onclick = hideNewPart; box.appendChild(no);
+  box.style.display = 'block';
+}
+function savePart() { pref('specAppPart', $('part').value); }
+
+/* ---------- uploading ---------- */
+function toDataUrl(blob) {
+  return new Promise(function (resolve, reject) {
+    var r = new FileReader();
+    r.onload = function () { resolve(r.result); };
+    r.onerror = function () { reject(new Error('Could not read the photo on this phone')); };
+    r.readAsDataURL(blob);
+  });
+}
+// The same one-time id goes with every try, so the script never saves a photo twice.
+async function sendWithRetry(part, p, label) {
+  var dataUrl = await toDataUrl(p.blob);
+  for (var tryNo = 0; ; tryNo++) {
+    try { return await call({ part: part, dataUrl: dataUrl, id: p.id }); }
+    catch (err) {
+      if (err.final || tryNo >= RETRY_WAITS.length) throw err;
+      msg(label + ' — trying again…'); await wait(RETRY_WAITS[tryNo]); msg(label);
+    }
+  }
+}
+async function upload(confirmedNew) {
+  if (busy) return;
+  var part = $('part').value.trim();
+  if (!part) { msg('Type a part number or name.', true); $('part').focus(); return; }
+  if (/[\/\\]/.test(part)) { msg('Part name cannot contain / or \\', true); return; }
+  if (/^[=+\-@]/.test(part)) { msg('Part name cannot start with = + - or @', true); return; }
+  if (!photos.length) return;
+  if (!confirmedNew && knownLoaded && !isKnown(part)) { msg(''); askNewPart(part); return; }
+  hideNewPart();
+  var total = photos.length, done = 0, last = null, unlogged = 0;
+  busy = true; renderReview(); $('bar').style.display = 'block'; $('bar').firstElementChild.style.width = '0';
+  try {
+    while (photos.length) {
+      var label = 'Uploading ' + (done + 1) + ' of ' + total + '…';
+      msg(label);
+      var p = photos[0];
+      last = await sendWithRetry(part, p, label);
+      if (last.logged === false) unlogged++;
+      photos.shift(); URL.revokeObjectURL(p.url); await forget(p.id); done++;
+      $('bar').firstElementChild.style.width = (100 * done / total) + '%';
+    }
+    if (!isKnown(last.folderName)) { known.push(last.folderName); fillParts(known); }
+    $('msg').className = ''; $('msg').innerHTML = '';
+    $('msg').appendChild(document.createTextNode('✅ ' + done + ' saved to ' + last.folderName + '. '));
+    var a = document.createElement('a'); a.href = last.folderUrl; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Open folder';
+    $('msg').appendChild(a);
+    if (unlogged) $('msg').appendChild(document.createTextNode(' (' + unlogged + ' not written to the Photo Log.)'));
+  } catch (e) {
+    msg((e.message || e) + ' — ' + photos.length + ' left. Tap Upload to retry.', true);
+    if (e.auth) banner(e.message + ' Tap Sign out, then sign in again.');
+  }
+  busy = false; $('bar').style.display = 'none'; syncStrip(); renderReview();
+}
+
+/* ---------- install as an app ---------- */
+var installEvt = null;
+window.addEventListener('beforeinstallprompt', function (e) {
+  e.preventDefault(); installEvt = e;
+  document.querySelectorAll('.install').forEach(function (b) { b.style.display = 'block'; });
+});
+window.addEventListener('appinstalled', function () {
+  installEvt = null; document.querySelectorAll('.install').forEach(function (b) { b.style.display = 'none'; });
+});
+function install() { if (!installEvt) return; installEvt.prompt(); installEvt.userChoice.then(function () { installEvt = null; }); }
+
+/* ---------- start ---------- */
+$('bannerX').onclick = function () { $('banner').classList.remove('on'); };
+$('signBtn').onclick = function () { signIn(false); };
+$('signOther').onclick = async function () { if (auth) await F.signOut(auth); signIn(true); };
+$('signOut').onclick = signOut;
+document.querySelectorAll('.install').forEach(function (b) { b.onclick = install; });
+$('shutter').onclick = shoot;
+$('hq').onclick = function () { pref('specHq', hqOn() ? '0' : '1'); paintHq(); };
+$('torch').onclick = function () { torchOn = !torchOn; apply({ torch: torchOn }); $('torch').classList.toggle('act', torchOn); };
+$('zoom').oninput = function () { setZoom(+this.value); };
+var d0 = 0, z0 = 1, vid = $('video');
+function dist(e) { return Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY); }
+vid.addEventListener('touchstart', function (e) { if (e.touches.length === 2) { d0 = dist(e); z0 = +$('zoom').value; } }, { passive: true });
+vid.addEventListener('touchmove', function (e) { if (e.touches.length === 2 && d0) setZoom(z0 * dist(e) / d0); }, { passive: true });
+vid.addEventListener('touchend', function () { d0 = 0; });
+vid.addEventListener('click', focusAt);
+$('done').onclick = $('doneTop').onclick = function () { show('review'); };
+$('back').onclick = function () { show('cam'); };
+$('galBtn').onclick = function () { $('gal').click(); };
+$('gal').onchange = async function () {
+  var files = Array.prototype.slice.call(this.files); this.value = '';
+  for (var i = 0; i < files.length; i++) {
+    camMsg('Preparing ' + (i + 1) + ' of ' + files.length + '…');
+    try { await addPhoto(await blobToJpeg(files[i])); } catch (e) { banner(e.message || String(e)); }
+  }
+  camMsg('');
+  if (files.length) show('review');
+};
+$('part').value = pref('specAppPart') || '';
+$('part').addEventListener('input', function () { savePart(); hideNewPart(); });
+$('upload').onclick = function () { upload(false); };
+document.addEventListener('visibilitychange', function () {
+  if (document.hidden) stopCam(); else if (current() === 'cam') startCam();
+});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(function () {});
+
+show('signIn'); signMsg('Loading…');
+restore().then(startAuth);
+</script>
+</body></html>
