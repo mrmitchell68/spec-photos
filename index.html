@@ -64,6 +64,7 @@ input{font:inherit;font-size:18px;padding:14px;border-radius:10px;border:1px sol
   <div class="muted">Photos go to your Spec Photos folder in Google Drive, one folder per part.</div>
   <div style="flex:1;max-height:80px"></div>
   <button id="signBtn" class="gbtn wide"><b>G</b> Sign in with Google</button>
+  <button id="cameraBack" type="button" class="wide">Back to camera</button>
   <button id="signOther" class="wide" style="display:none">Use a different Google account</button>
   <div id="signMsg"></div>
   <button class="install wide">📲 Install as app</button>
@@ -95,14 +96,16 @@ input{font:inherit;font-size:18px;padding:14px;border-radius:10px;border:1px sol
     <h2 id="revTitle" style="margin:0">Review</h2><button id="back">📷 Shoot more</button>
   </div>
   <div id="grid"></div>
-  <input id="part" list="parts" placeholder="Part number or name" autocomplete="off">
+  <form id="folderForm">
+  <label for="part">Name the folder</label>
+  <input id="part" list="parts" placeholder="Part number or name" autocomplete="off" maxlength="60">
   <datalist id="parts"></datalist>
-  <div id="newpart"></div>
   <div id="bar"><div></div></div>
-  <button id="upload" class="pri wide">⬆ Upload</button>
+  <button id="upload" type="submit" class="pri wide">Done</button>
+  </form>
   <div id="msg"></div>
   <button class="install wide">📲 Install as app</button>
-  <div class="foot"><span id="who" class="muted"></span><button id="signOut" style="background:none;color:#8ab4f8;padding:8px 0">Sign out</button></div>
+  <div class="foot"><span id="who" class="muted">Photos are kept on this phone until you send them.</span><button id="signOut" style="background:none;color:#8ab4f8;padding:8px 0">Sign out</button></div>
 </section>
 
 <script type="module">
@@ -116,7 +119,9 @@ var RETRY_WAITS = [2000, 5000];
 
 // Each waiting photo: {id: one-time id, blob: JPEG, url: preview address}
 var photos = [], known = [], knownLoaded = false;
-var stream = null, track = null, caps = {}, grabber = null, busy = false, shooting = false, torchOn = false;
+var stream = null, track = null, caps = {}, grabber = null, busy = false, shooting = false, torchOn = false, camRequest = 0, camOpening = false;
+var android=/Android/i.test(navigator.userAgent), draftReady, uploadPart='', batchIds=[], authOpening=null, pendingSend=null, authErr='';
+var draftError = false;
 var F = null, auth = null, user = null, ready = false;
 var $ = function (id) { return document.getElementById(id); };
 
@@ -134,6 +139,7 @@ function show(id) {
   if (id === 'cam') { startCam(); paintPartTag(); } else stopCam();
   if (id === 'review') renderReview();
 }
+function visiblePhotos() { return ready ? photos : photos.filter(function(p){return p.localOnly;}); }
 function current() { return ['signIn', 'cam', 'review'].filter(function (s) { return $(s).classList.contains('on'); })[0]; }
 
 /* ---------- Google sign-in (Firebase Auth; stays signed in on this phone) ---------- */
@@ -147,6 +153,11 @@ var AUTH_HELP = {
 function authText(e) { return AUTH_HELP[e && e.code] || (e && e.message || String(e)).replace(/^Firebase:\s*/, ''); }
 function isOwner(u) { return !!u && String(u.email || '').toLowerCase() === OWNER; }
 
+function ensureAuth(){
+  if(auth) return Promise.resolve();
+  if(!authOpening) authOpening=startAuth().finally(function(){authOpening=null;});
+  return authOpening;
+}
 async function startAuth() {
   try {
     var app = await import(FB_SDK + 'firebase-app.js');
@@ -156,51 +167,68 @@ async function startAuth() {
       popupRedirectResolver: F.browserPopupRedirectResolver
     });
   } catch (e) {
-    show('signIn'); $('signBtn').disabled = true;
-    signMsg('Could not load Google sign-in (no signal?). Close the app and open it again when online.', true);
+    authErr='Google sign-in could not load. You can still take photos; try connecting to Drive again when online.';
+    if(current()==='signIn') signMsg(authErr,true);
     return;
   }
-  F.getRedirectResult(auth).catch(function (e) { signMsg(authText(e), true); });
-  F.onAuthStateChanged(auth, function (u) {
+  // Render the sign-in screen only after Firebase has checked its persisted session.
+  var redirectError = '';
+  F.getRedirectResult(auth).catch(function (e) { redirectError = authText(e); if(current()==='signIn') signMsg(redirectError,true); });
+  var change = 0;
+  F.onAuthStateChanged(auth, async function (u) {
+    var epoch = ++change;
+    await draftReady;
+    if (epoch !== change) return;
     user = u;
-    if (!u) {
-      ready = false; $('signOther').style.display = 'none'; show('signIn');
-      if ($('signMsg').textContent === 'Loading…') signMsg('');
+    var wasReady=ready;
+    ready=isOwner(u);
+    if (!ready) {
+      $('who').textContent='Photos are kept on this phone until you send them.';
+      $('signOther').style.display=u?'block':'none';
+      if(current()==='signIn') signMsg(redirectError || (u?'Choose the Google account that owns the Spec Photos folder.':'Sign in only to send photos to Drive.'),Boolean(redirectError||u));
+      syncStrip();
+      if(current()==='review') renderReview();
       return;
     }
-    if (!isOwner(u)) {
-      ready = false; show('signIn');
-      signMsg('Signed in as ' + (u.email || 'unknown') + '. Only ' + OWNER + ' can upload.', true);
-      $('signOther').style.display = 'block';
-      return;
-    }
-    $('who').textContent = u.email;
-    signMsg(''); $('signOther').style.display = 'none';
-    var first = !ready; ready = true;
-    if (first) { loadParts(); show(photos.length ? 'review' : 'cam'); if (photos.length) msg(photos.length + ' photo' + (photos.length > 1 ? 's were' : ' was') + ' still waiting from last time.'); }
-  });
+    authErr=''; pref('specSignedBefore','1'); $('who').textContent=u.email;
+    signMsg(''); $('signOther').style.display='none';
+    if(!wasReady) loadParts();
+    if(uploadPart) $('part').value=uploadPart;
+    syncStrip();
+    if(current()==='signIn'){
+      var planned=pendingSend; pendingSend=null;
+      show('review');
+      // Do not silently add previously hidden drafts to a batch selected before sign-in.
+      if(planned && planned.ids.length && !uploadPart) await upload(planned);
+    } else if(current()==='review') renderReview();
+  }, function(e){ authErr=authText(e); if(current()==='signIn') signMsg(authErr,true); });
 }
 async function signIn(pick) {
-  if (!auth) return;
+  if(!auth){
+    signMsg('Opening Google…'); await ensureAuth();
+    if(!auth){signMsg(authErr||'Google sign-in is not ready. Try again.',true);return;}
+    if(auth.currentUser && isOwner(auth.currentUser))return;
+    signMsg('Tap Sign in with Google again to open the Google window.');return;
+  }
   var p = new F.GoogleAuthProvider();
   p.setCustomParameters(pick ? { prompt: 'select_account' } : { login_hint: OWNER, prompt: 'select_account' });
   signMsg('Opening Google…');
   try { await F.signInWithPopup(auth, p); signMsg(''); }
   catch (e) {
-    if (e && /popup-blocked|operation-not-supported|web-storage-unsupported/.test(e.code || '')) {
-      try { await F.signInWithRedirect(auth, p); return; } catch (e2) { e = e2; }
+    if(e && /popup-blocked|operation-not-supported|web-storage-unsupported/.test(e.code||'')){
+      signMsg('Open Spec Photos in a regular Chrome tab and allow the Google pop-up for this site. Your photos are still on this phone.',true); return;
     }
     if (e && /popup-closed-by-user|cancelled-popup-request/.test(e.code || '')) { signMsg(''); return; }
     signMsg(authText(e), true);
   }
 }
 async function signOut() {
-  if (busy) return;
-  if (photos.length && !confirmLeave()) return;
-  if (auth) await F.signOut(auth);
+  if(busy)return;
+  if(photos.length && !confirmLeave())return;
+  pendingSend=null; if(auth) await F.signOut(auth); show('cam');
 }
 function confirmLeave() { return window.confirm(photos.length + ' photo' + (photos.length > 1 ? 's are' : ' is') + ' not uploaded yet. They stay on this phone. Sign out anyway?'); }
-function token(force) { return user ? user.getIdToken(!!force) : Promise.reject(Object.assign(new Error('Not signed in'), { auth: true })); }
+function token(force) { return isOwner(user) ? user.getIdToken(!!force) : Promise.reject(Object.assign(new Error('Not signed in'), { auth: true })); }
 
 /* ---------- talking to the Spec Photos script ---------- */
 async function call(body, retried) {
@@ -230,6 +258,7 @@ function idb() {
     r.onupgradeneeded = function () { r.result.createObjectStore('q', { keyPath: 'id' }); };
     r.onsuccess = function () { resolve(r.result); };
     r.onerror = function () { reject(r.error); };
+    r.onblocked = function () { reject(new Error('Photo storage is busy')); };
   });
   return idbP;
 }
@@ -242,17 +271,30 @@ function store(mode, work) {
     });
   });
 }
-function keep(p) { try { return store('readwrite', function (s) { s.put({ id: p.id, blob: p.blob, at: Date.now() }); }).catch(function () {}); } catch (e) { return Promise.resolve(); } }
-function forget(id) { try { return store('readwrite', function (s) { s.delete(id); }).catch(function () {}); } catch (e) { return Promise.resolve(); } }
+function keep(p) { return store('readwrite', function (s) { return s.put({ id:p.id, blob:p.blob, thumb:p.thumb, at:p.at,localOnly:!!p.localOnly }); }); }
+function forget(id) { return store('readwrite', function (s) { return s.delete(id); }); }
+function setUploadPart(part, ids) {
+  return store('readwrite', function(s){
+    return part?s.put({id:'!batch-folder',part:part,ids:ids}):s.delete('!batch-folder');
+  }).then(function(){uploadPart=part;batchIds=ids||[];});
+}
 function restore() {
-  try {
-    return store('readonly', function (s) { return s.getAll(); }).then(function (rows) {
-      (rows || []).sort(function (a, b) { return a.at - b.at; }).forEach(function (r) {
-        if (r && r.id && r.blob) photos.push({ id: r.id, blob: r.blob, url: URL.createObjectURL(r.blob) });
-      });
-      syncStrip();
-    }).catch(function () {});
-  } catch (e) { return Promise.resolve(); }
+  return store('readonly', function (s) { return s.getAll(); }).then(function (rows) {
+    (rows || []).sort(function (a, b) { return (a.at||0) - (b.at||0); }).forEach(function (r) {
+      if(r && r.id==='!batch-folder' && r.part){uploadPart=r.part;batchIds=Array.isArray(r.ids)?r.ids:[];}
+      else if (r && r.id && r.blob) {
+        var url=URL.createObjectURL(r.blob);
+        photos.push({id:r.id,blob:r.blob,thumb:r.thumb,at:r.at,localOnly:!!r.localOnly,url:url,preview:r.thumb?URL.createObjectURL(r.thumb):url});
+      }
+    });
+    syncStrip();
+    if(uploadPart && !batchIds.length) batchIds=photos.filter(function(p){return !p.localOnly;}).map(function(p){return p.id;});
+    if(uploadPart && !photos.some(function(p){return batchIds.indexOf(p.id)>=0;})) return setUploadPart('');
+  }).catch(function(){ draftError=true; });
+}
+function closePhoto(p) {
+  URL.revokeObjectURL(p.url);
+  if (p.preview!==p.url) URL.revokeObjectURL(p.preview);
 }
 function newId() {
   var a = new Uint8Array(12), s = '';
@@ -263,22 +305,26 @@ function newId() {
 
 /* ---------- camera ---------- */
 function startCam() {
-  if (stream) return;
+  if(stream||camOpening||document.hidden)return;
   camMsg('');
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { camMsg('Live camera not available here. Use 🖼️ Gallery.'); return; }
-  navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } })
+  camOpening=true; var request=++camRequest;
+  navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode:{ideal:'environment'}, width:{ideal:2400,max:2560}, height:{ideal:1800,max:2560} } })
     .then(function (s) {
-      if (current() !== 'cam') { s.getTracks().forEach(function (t) { t.stop(); }); return; }
-      stream = s; $('video').srcObject = s; setupTrack(s);
+      if (request!==camRequest || current()!=='cam' || document.hidden) { s.getTracks().forEach(function(t){t.stop();}); return; }
+      stream=s; $('video').srcObject=s; setupTrack(s);
     })
-    .catch(function (e) { camMsg('Camera blocked (' + (e.name || e.message) + '). Allow camera access for this app in your phone settings, or use 🖼️ Gallery.'); });
+    .catch(function (e) { if(request===camRequest) camMsg('Could not open camera ('+(e.name||e.message)+'). Check camera permission, or take the photo separately and use Gallery.'); })
+    .finally(function(){ if(request===camRequest) camOpening=false; });
 }
 function stopCam() {
+  ++camRequest; camOpening=false;
   if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
-  stream = null; track = null; grabber = null; torchOn = false; $('torch').classList.remove('act');
+  var v=$('video'); if(v.srcObject){v.pause();v.srcObject=null;}
+  stream=null; track=null; grabber=null; torchOn=false; $('torch').classList.remove('act');
 }
 function apply(c) { return track ? track.applyConstraints({ advanced: [c] }).catch(function () {}) : Promise.resolve(); }
-function hqOn() { return !!grabber && pref('specHq') !== '0'; }
+function hqOn() { return !!grabber && (android ? pref('specHqAndroidFrameV3') === '1' : pref('specHq') !== '0'); }
 function setupTrack(s) {
   track = s.getVideoTracks()[0];
   try { caps = track.getCapabilities ? track.getCapabilities() : {}; } catch (e) { caps = {}; }
@@ -321,18 +367,19 @@ function focusAt(e) {
   });
 }
 
-function toBlob(src, w, h) {
+function toBlob(src, w, h, maxSide) {
   return new Promise(function (resolve, reject) {
-    var s = Math.min(1, MAX / Math.max(w, h)), c = document.createElement('canvas');
+    if(!w||!h){ reject(new Error('Camera frame is not ready')); return; }
+    var s = Math.min(1, (maxSide||MAX) / Math.max(w, h)), c = document.createElement('canvas');
     c.width = Math.round(w * s); c.height = Math.round(h * s);
     c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
     c.toBlob(function (b) { c.width = c.height = 1; b ? resolve(b) : reject(new Error('Could not prepare the photo')); }, 'image/jpeg', QUALITY);
   });
 }
-function blobToJpeg(blob) {
+function blobToJpeg(blob, maxSide) {
   return new Promise(function (resolve, reject) {
     var url = URL.createObjectURL(blob), im = new Image();
-    im.onload = function () { toBlob(im, im.naturalWidth, im.naturalHeight).then(resolve, reject).then(function () { URL.revokeObjectURL(url); }); };
+    im.onload = function () { toBlob(im, im.naturalWidth, im.naturalHeight,maxSide).then(resolve, reject).then(function () { URL.revokeObjectURL(url); }); };
     im.onerror = function () { URL.revokeObjectURL(url); reject(new Error('Could not read that picture')); };
     im.src = url;
   });
@@ -343,15 +390,17 @@ function stillJpeg() {
   var timeout = new Promise(function (_, rej) { setTimeout(function () { rej(new Error('slow')); }, 5000); });
   return Promise.race([grabber.takePhoto(), timeout]).then(blobToJpeg).catch(function () { return frameJpeg(); });
 }
-function addPhoto(blob) {
-  var p = { id: newId(), blob: blob, url: URL.createObjectURL(blob) };
+async function addPhoto(blob) {
+  var p={id:newId(),blob:blob,at:Date.now(),localOnly:!ready};
+  try { p.thumb=await blobToJpeg(blob,480); } catch(e) {}
+  await keep(p); // no "saved" thumbnail before the photo write finishes
+  p.url=URL.createObjectURL(blob); p.preview=p.thumb?URL.createObjectURL(p.thumb):p.url;
   photos.push(p); syncStrip();
-  return keep(p);
 }
 function shoot() {
   var v = $('video');
-  if (!v.videoWidth) { camMsg('Camera not ready. Use 🖼️ Gallery or allow camera access.'); return; }
-  if (shooting) return;
+  if (!stream || v.readyState<2 || !v.videoWidth) { camMsg('Camera not ready. Use 🖼️ Gallery or allow camera access.'); return; }
+  if(shooting||busy)return;
   shooting = true; $('shutter').classList.add('wait');
   $('flash').style.opacity = 1; setTimeout(function () { $('flash').style.opacity = 0; }, 90);
   if (navigator.vibrate) navigator.vibrate(30);
@@ -363,51 +412,33 @@ function shoot() {
 /* ---------- thumbnails + review ---------- */
 function syncStrip() {
   var st = $('strip'); st.innerHTML = '';
-  photos.forEach(function (p) { var im = new Image(); im.src = p.url; st.appendChild(im); });
+  var currentPhotos=visiblePhotos();
+  currentPhotos.slice(-8).forEach(function (p) { var im = new Image(); im.decoding='async'; im.src=p.preview; st.appendChild(im); });
   if (st.lastChild) st.lastChild.scrollIntoView({ inline: 'end' });
-  $('badge').textContent = photos.length; $('badge').style.display = photos.length ? 'block' : 'none';
+  $('badge').textContent=currentPhotos.length; $('badge').style.display=currentPhotos.length?'block':'none';
 }
 function renderReview() {
   var g = $('grid'); g.innerHTML = '';
-  photos.forEach(function (p) {
+  var currentPhotos=visiblePhotos();
+  currentPhotos.forEach(function (p) {
     var d = document.createElement('div'), im = new Image(), x = document.createElement('button');
-    im.src = p.url; x.textContent = '×'; x.disabled = busy; x.setAttribute('aria-label', 'Remove photo');
+    im.loading='lazy'; im.decoding='async'; im.src=p.preview; x.textContent = '×'; x.disabled=busy || batchIds.indexOf(p.id)>=0; x.setAttribute('aria-label', 'Remove photo');
     x.onclick = function () {
-      if (busy) return; var i = photos.indexOf(p); if (i < 0) return;
-      photos.splice(i, 1); URL.revokeObjectURL(p.url); forget(p.id); syncStrip(); renderReview();
+      if(busy || batchIds.indexOf(p.id)>=0 || visiblePhotos().indexOf(p)<0)return; var i = photos.indexOf(p); if (i < 0) return;
+      forget(p.id).then(function(){ photos.splice(photos.indexOf(p),1); closePhoto(p); syncStrip(); renderReview(); },function(){msg('Could not remove the photo from this phone.',true);});
     };
     d.appendChild(im); d.appendChild(x); g.appendChild(d);
   });
-  $('revTitle').textContent = 'Review (' + photos.length + ')';
-  $('upload').textContent = '⬆ Upload ' + photos.length + ' photo' + (photos.length === 1 ? '' : 's');
-  $('upload').disabled = !photos.length || busy;
-  $('signOut').disabled = busy;
+  $('revTitle').textContent='Review ('+currentPhotos.length+')';
+  $('upload').textContent=busy?'Saving originals…':ready && uploadPart?'Retry remaining photos':'Done';
+  $('part').disabled=busy || (ready && !!uploadPart);
+  $('back').disabled=busy;
+  $('upload').disabled=busy || (!currentPhotos.length && (ready || !photos.length));
+  $('signOut').hidden=!ready; $('signOut').disabled=busy;
 }
 
 /* ---------- new-part check ---------- */
 function isKnown(part) { var k = part.toLowerCase(); return known.some(function (n) { return n.trim().toLowerCase() === k; }); }
-function similar(part) {
-  var k = part.toLowerCase(), first = k.split(/\s+/)[0];
-  return known.filter(function (n) { var m = n.trim().toLowerCase(); return m.indexOf(k) >= 0 || k.indexOf(m) >= 0 || m.split(/\s+/)[0] === first; }).slice(0, 4);
-}
-function hideNewPart() { $('newpart').style.display = 'none'; $('newpart').innerHTML = ''; }
-function askNewPart(part) {
-  var box = $('newpart'); box.innerHTML = '';
-  var t = document.createElement('div'); t.textContent = '"' + part + '" is not an existing part.'; box.appendChild(t);
-  var like = similar(part);
-  if (like.length) {
-    var h = document.createElement('div'); h.style.marginTop = '8px'; h.textContent = 'Did you mean:'; box.appendChild(h);
-    like.forEach(function (n) {
-      var b = document.createElement('button'); b.textContent = n;
-      b.onclick = function () { $('part').value = n; savePart(); hideNewPart(); upload(true); };
-      box.appendChild(b);
-    });
-  }
-  var go = document.createElement('button'); go.className = 'go'; go.textContent = 'Create new part "' + part + '"';
-  go.onclick = function () { hideNewPart(); upload(true); }; box.appendChild(go);
-  var no = document.createElement('button'); no.className = 'no'; no.textContent = 'Cancel'; no.onclick = hideNewPart; box.appendChild(no);
-  box.style.display = 'block';
-}
 function savePart() { pref('specAppPart', $('part').value); }
 
 /* ---------- uploading ---------- */
@@ -430,27 +461,37 @@ async function sendWithRetry(part, p, label) {
     }
   }
 }
-async function upload(confirmedNew) {
-  if (busy) return;
-  var part = $('part').value.trim();
+async function upload(planned) {
+  if(busy||shooting)return;
+  var hasLocal=visiblePhotos().length>0;
+  if(!ready){
+    if(!hasLocal && !photos.length)return;
+    if(hasLocal && !$('part').value.trim()){msg('Type the folder name first.',true);$('part').focus();return;}
+    pendingSend=hasLocal?{ids:visiblePhotos().map(function(p){return p.id;}),part:$('part').value.trim()}:null;
+    show('signIn'); signMsg(authErr||'Connect to Google Drive to send your originals.'); return;
+  }
+  var part=uploadPart||(planned && planned.part)||$('part').value.trim();
   if (!part) { msg('Type a part number or name.', true); $('part').focus(); return; }
   if (/[\/\\]/.test(part)) { msg('Part name cannot contain / or \\', true); return; }
   if (/^[=+\-@]/.test(part)) { msg('Part name cannot start with = + - or @', true); return; }
-  if (!photos.length) return;
-  if (!confirmedNew && knownLoaded && !isKnown(part)) { msg(''); askNewPart(part); return; }
-  hideNewPart();
-  var total = photos.length, done = 0, last = null, unlogged = 0;
+  var ids=uploadPart?batchIds:planned && planned.ids;
+  var selected=photos.filter(function(p){return !ids || ids.indexOf(p.id)>=0;});
+  if(!selected.length)return;
+  if(part.length>60){msg('Use a folder name up to 60 characters.',true); return;}
+  var total=selected.length, done=0, last=null, unlogged=0;
   busy = true; renderReview(); $('bar').style.display = 'block'; $('bar').firstElementChild.style.width = '0';
   try {
-    while (photos.length) {
+    await setUploadPart(part, selected.map(function(p){return p.id;}));
+    while(selected.length) {
       var label = 'Uploading ' + (done + 1) + ' of ' + total + '…';
       msg(label);
-      var p = photos[0];
+      var p=selected[0];
       last = await sendWithRetry(part, p, label);
       if (last.logged === false) unlogged++;
-      photos.shift(); URL.revokeObjectURL(p.url); await forget(p.id); done++;
+      await forget(p.id); photos.splice(photos.indexOf(p),1); selected.shift(); closePhoto(p); done++;
       $('bar').firstElementChild.style.width = (100 * done / total) + '%';
     }
+    await setUploadPart('');
     if (!isKnown(last.folderName)) { known.push(last.folderName); fillParts(known); }
     $('msg').className = ''; $('msg').innerHTML = '';
     $('msg').appendChild(document.createTextNode('✅ ' + done + ' saved to ' + last.folderName + '. '));
@@ -458,8 +499,8 @@ async function upload(confirmedNew) {
     $('msg').appendChild(a);
     if (unlogged) $('msg').appendChild(document.createTextNode(' (' + unlogged + ' not written to the Photo Log.)'));
   } catch (e) {
-    msg((e.message || e) + ' — ' + photos.length + ' left. Tap Upload to retry.', true);
-    if (e.auth) banner(e.message + ' Tap Sign out, then sign in again.');
+    msg((e.message || e) + ' — ' + selected.length + ' left. Tap Retry remaining photos.', true);
+    if(e.auth) banner(e.message+' Your originals stay saved on this phone.');
   }
   busy = false; $('bar').style.display = 'none'; syncStrip(); renderReview();
 }
@@ -478,11 +519,12 @@ function install() { if (!installEvt) return; installEvt.prompt(); installEvt.us
 /* ---------- start ---------- */
 $('bannerX').onclick = function () { $('banner').classList.remove('on'); };
 $('signBtn').onclick = function () { signIn(false); };
+$('cameraBack').onclick=function(){pendingSend=null;show('cam');};
 $('signOther').onclick = async function () { if (auth) await F.signOut(auth); signIn(true); };
 $('signOut').onclick = signOut;
 document.querySelectorAll('.install').forEach(function (b) { b.onclick = install; });
 $('shutter').onclick = shoot;
-$('hq').onclick = function () { pref('specHq', hqOn() ? '0' : '1'); paintHq(); };
+$('hq').onclick = function () { pref(android?'specHqAndroidFrameV3':'specHq',hqOn()?'0':'1'); paintHq(); };
 $('torch').onclick = function () { torchOn = !torchOn; apply({ torch: torchOn }); $('torch').classList.toggle('act', torchOn); };
 $('zoom').oninput = function () { setZoom(+this.value); };
 var d0 = 0, z0 = 1, vid = $('video');
@@ -491,27 +533,31 @@ vid.addEventListener('touchstart', function (e) { if (e.touches.length === 2) { 
 vid.addEventListener('touchmove', function (e) { if (e.touches.length === 2 && d0) setZoom(z0 * dist(e) / d0); }, { passive: true });
 vid.addEventListener('touchend', function () { d0 = 0; });
 vid.addEventListener('click', focusAt);
-$('done').onclick = $('doneTop').onclick = function () { show('review'); };
-$('back').onclick = function () { show('cam'); };
+$('done').onclick = $('doneTop').onclick = function () { if(!shooting) show('review'); };
+$('back').onclick = function () { if(!busy) show('cam'); };
 $('galBtn').onclick = function () { $('gal').click(); };
 $('gal').onchange = async function () {
   var files = Array.prototype.slice.call(this.files); this.value = '';
+  if(!files.length||busy||shooting)return;
+  shooting=true; stopCam();
   for (var i = 0; i < files.length; i++) {
     camMsg('Preparing ' + (i + 1) + ' of ' + files.length + '…');
     try { await addPhoto(await blobToJpeg(files[i])); } catch (e) { banner(e.message || String(e)); }
   }
-  camMsg('');
-  if (files.length) show('review');
+  shooting=false; camMsg('');
+  if(visiblePhotos().length) show('review'); else if(current()==='cam') startCam();
 };
 $('part').value = pref('specAppPart') || '';
-$('part').addEventListener('input', function () { savePart(); hideNewPart(); });
-$('upload').onclick = function () { upload(false); };
+$('part').addEventListener('input', savePart);
+$('folderForm').onsubmit=function(e){e.preventDefault();upload();};
+window.addEventListener('online',function(){if(uploadPart && ready && photos.length) upload();});
 document.addEventListener('visibilitychange', function () {
   if (document.hidden) stopCam(); else if (current() === 'cam') startCam();
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(function () {});
 
-show('signIn'); signMsg('Loading…');
-restore().then(startAuth);
+draftReady=restore();
+show('cam');
+ensureAuth();
 </script>
 </body></html>

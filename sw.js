@@ -1,7 +1,9 @@
 /* Spec Photos app service worker: lets the app open with no signal.
    Its own files: network first, saved copy when offline. Google sign-in library: saved copy first (the version is fixed).
    Uploads, sign-in and Google Drive traffic are never touched. */
-const VERSION = 'spec-photos-v2';
+const VERSION = 'spec-photos-v4';
+const LEGACY = 'spec-photos-v2';
+const SDK_CACHE = 'spec-photos-firebase-sdk-v1';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 const SDK = 'https://www.gstatic.com/firebasejs/';
 
@@ -11,6 +13,13 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
+    // Preserve cached sign-in libraries when activating a new app shell.
+    if(keys.includes(LEGACY)){
+      const old = await caches.open(LEGACY), sdk = await caches.open(SDK_CACHE);
+      await Promise.all((await old.keys()).filter(req=>req.url.startsWith(SDK)).map(async req=>{
+        const hit=await old.match(req); if(hit && !(await sdk.match(req))) await sdk.put(req,hit);
+      }));
+    }
     await Promise.all(keys.filter((k) => k.startsWith('spec-photos-v') && k !== VERSION).map((k) => caches.delete(k)));
     await self.clients.claim();
   })());
@@ -21,7 +30,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (req.url.startsWith(SDK)) {
     event.respondWith((async () => {
-      const cache = await caches.open(VERSION);
+      const cache = await caches.open(SDK_CACHE);
       const hit = await cache.match(req.url);
       if (hit) return hit;
       const res = await fetch(req);
