@@ -20,6 +20,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 #topbar .mid{display:flex;gap:8px}
 #pickMenu{position:absolute;left:12px;top:calc(max(12px,env(safe-area-inset-top)) + 52px);z-index:6;background:#fff;border-radius:14px;box-shadow:0 8px 30px rgba(0,0,0,.35);padding:6px;display:flex;flex-direction:column;min-width:240px}
 #pickMenu[hidden]{display:none}
+.hidden-inputs{position:absolute;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none;left:-9999px}
 #pickMenu button{all:unset;box-sizing:border-box;display:block;width:100%;padding:12px 14px;border-radius:10px;color:#111;font:600 16px system-ui,sans-serif;cursor:pointer}
 #pickMenu button:active{background:#eef2f7}
 #pickMenu small{display:block;font-weight:400;font-size:13px;color:#5b6573;margin-top:2px}
@@ -65,6 +66,12 @@ input{font:inherit;font-size:18px;padding:14px;border-radius:10px;border:1px sol
 #savedList h3{margin:10px 0 0}
 </style></head><body>
 
+<!-- Same three pickers as the Tooling Job Log (inPhotoCam / inPhotoLib / inPhotoFiles), hidden the same way. -->
+<div class="hidden-inputs" aria-hidden="true">
+  <input type="file" id="camIn" accept="image/*" capture="environment">
+  <input type="file" id="gal" accept="image/*" multiple>
+  <input type="file" id="driveIn" accept="image/*,application/pdf,.jpg,.jpeg,.png,.webp,.gif" multiple>
+</div>
 <div id="banner" role="alert"><span id="bannerTxt"></span><button id="bannerX" type="button">×</button></div>
 
 <section id="cam" class="screen">
@@ -72,19 +79,16 @@ input{font:inherit;font-size:18px;padding:14px;border-radius:10px;border:1px sol
   <div id="ring"></div>
   <div id="flash"></div>
   <div id="topbar">
-    <button id="galBtn" aria-haspopup="true" aria-expanded="false">🖼️ Gallery ▾</button>
+    <button id="galBtn" aria-haspopup="true" aria-expanded="false">➕ Add photos ▾</button>
     <span class="mid"><button id="torch" class="tog">🔦 Light</button><button id="hq" class="tog">HQ</button></span>
     <button id="doneTop" class="pri">Done</button>
   </div>
   <div id="partTag"></div>
   <div id="camMsg"></div>
-  <input id="gal" type="file" accept="image/*" multiple hidden>
-  <!-- Android (Samsung included) sends any pictures-only request to the gallery photo picker. One non-picture type (PDF) makes it open
-       the Files picker instead, which has Google Drive under ☰ — the same trick as the main app's Drive / Files button. PDFs are skipped. -->
-  <input id="driveIn" type="file" accept="image/*,application/pdf,.jpg,.jpeg,.png,.webp,.heic" multiple hidden>
   <div id="pickMenu" role="menu" hidden>
+    <button id="pickCam" role="menuitem" type="button">📷 Take photo<small>Phone camera app</small></button>
     <button id="pickGal" role="menuitem" type="button">🖼️ Gallery<small>Photos on this phone</small></button>
-    <button id="pickDrive" role="menuitem" type="button">📁 Google Drive &amp; Files<small>Tap ☰ in the picker, then Drive</small></button>
+    <button id="pickDrive" role="menuitem" type="button">📁 Drive / Files<small>Tap ☰ in the picker, then Drive</small></button>
   </div>
   <div id="zoomWrap">🔍<input id="zoom" type="range" min="1" max="1" step="0.1" value="1"><span id="zoomVal">1x</span></div>
   <div id="strip"></div>
@@ -269,14 +273,14 @@ function newId() {
 function startCam() {
   if(stream||camOpening||document.hidden)return;
   camMsg('');
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { camMsg('Live camera not available here. Use 🖼️ Gallery.'); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { camMsg('Live camera not available here. Use ➕ Add photos.'); return; }
   camOpening=true; var request=++camRequest;
   navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode:{ideal:'environment'}, width:{ideal:2400,max:2560}, height:{ideal:1800,max:2560} } })
     .then(function (s) {
       if (request!==camRequest || current()!=='cam' || document.hidden) { s.getTracks().forEach(function(t){t.stop();}); return; }
       stream=s; $('video').srcObject=s; setupTrack(s);
     })
-    .catch(function (e) { if(request===camRequest) camMsg('Could not open camera ('+(e.name||e.message)+'). Check camera permission, or take the photo separately and use Gallery.'); })
+    .catch(function (e) { if(request===camRequest) camMsg('Could not open camera ('+(e.name||e.message)+'). Check camera permission, or take the photo separately and use ➕ Add photos.'); })
     .finally(function(){ if(request===camRequest) camOpening=false; });
 }
 function stopCam() {
@@ -361,7 +365,7 @@ async function addPhoto(blob) {
 }
 function shoot() {
   var v = $('video');
-  if (!stream || v.readyState<2 || !v.videoWidth) { camMsg('Camera not ready. Use 🖼️ Gallery or allow camera access.'); return; }
+  if (!stream || v.readyState<2 || !v.videoWidth) { camMsg('Camera not ready. Use ➕ Add photos or allow camera access.'); return; }
   if(shooting||busy)return;
   shooting = true; $('shutter').classList.add('wait');
   $('flash').style.opacity = 1; setTimeout(function () { $('flash').style.opacity = 0; }, 90);
@@ -546,6 +550,8 @@ $('back').onclick = function () { if(!busy) show('cam'); };
 function pickMenu(open) { $('pickMenu').hidden = !open; $('galBtn').setAttribute('aria-expanded', open ? 'true' : 'false'); }
 $('galBtn').onclick = function (e) { e.stopPropagation(); pickMenu($('pickMenu').hidden); };
 $('pickGal').onclick = function () { pickMenu(false); $('gal').click(); };
+$('pickCam').onclick = function () { pickMenu(false); $('camIn').click(); };
+$('camIn').onchange = function () { return $('gal').onchange.call(this); };
 $('pickDrive').onclick = function () { pickMenu(false); $('driveIn').click(); };
 document.addEventListener('click', function (e) { if (!$('pickMenu').hidden && !$('pickMenu').contains(e.target)) pickMenu(false); });
 $('driveIn').onchange = function () {   // same handling as Gallery; a PDF picked by mistake is skipped with a note
