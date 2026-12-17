@@ -79,8 +79,9 @@ input{font:inherit;font-size:18px;padding:14px;border-radius:10px;border:1px sol
   <div id="partTag"></div>
   <div id="camMsg"></div>
   <input id="gal" type="file" accept="image/*" multiple hidden>
-  <!-- Listing the picture types (not image/*) makes Android open its Files picker, which has Google Drive in its menu, instead of the gallery-only photo picker. -->
-  <input id="driveIn" type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" multiple hidden>
+  <!-- Android (Samsung included) sends any pictures-only request to the gallery photo picker. One non-picture type (PDF) makes it open
+       the Files picker instead, which has Google Drive under ☰ — the same trick as the main app's Drive / Files button. PDFs are skipped. -->
+  <input id="driveIn" type="file" accept="image/*,application/pdf,.jpg,.jpeg,.png,.webp,.heic" multiple hidden>
   <div id="pickMenu" role="menu" hidden>
     <button id="pickGal" role="menuitem" type="button">🖼️ Gallery<small>Photos on this phone</small></button>
     <button id="pickDrive" role="menuitem" type="button">📁 Google Drive &amp; Files<small>Tap ☰ in the picker, then Drive</small></button>
@@ -547,7 +548,11 @@ $('galBtn').onclick = function (e) { e.stopPropagation(); pickMenu($('pickMenu')
 $('pickGal').onclick = function () { pickMenu(false); $('gal').click(); };
 $('pickDrive').onclick = function () { pickMenu(false); $('driveIn').click(); };
 document.addEventListener('click', function (e) { if (!$('pickMenu').hidden && !$('pickMenu').contains(e.target)) pickMenu(false); });
-$('driveIn').onchange = function () { return $('gal').onchange.call(this); };   // same handling as Gallery
+$('driveIn').onchange = function () {   // same handling as Gallery; a PDF picked by mistake is skipped with a note
+  var all = Array.prototype.slice.call(this.files), pics = all.filter(function (f) { return !/pdf$/i.test(f.type) && !/\.pdf$/i.test(f.name); });
+  if (pics.length < all.length) banner((all.length - pics.length) + ' PDF file' + (all.length - pics.length > 1 ? 's' : '') + ' skipped — pick photos.');
+  return $('gal').onchange.call({ files: pics, set value(v) { $('driveIn').value = v; } });
+};
 $('gal').onchange = async function () {
   var files = Array.prototype.slice.call(this.files); this.value = '';
   if(!files.length||busy||shooting)return;
