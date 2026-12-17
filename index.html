@@ -18,6 +18,11 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 #ring.on{opacity:1;transform:scale(.8)}#ring.ok{border-color:#34a853}
 #topbar{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;gap:8px;padding:12px;padding-top:max(12px,env(safe-area-inset-top));z-index:3}
 #topbar .mid{display:flex;gap:8px}
+#pickMenu{position:absolute;left:12px;top:calc(max(12px,env(safe-area-inset-top)) + 52px);z-index:6;background:#fff;border-radius:14px;box-shadow:0 8px 30px rgba(0,0,0,.35);padding:6px;display:flex;flex-direction:column;min-width:240px}
+#pickMenu[hidden]{display:none}
+#pickMenu button{all:unset;box-sizing:border-box;display:block;width:100%;padding:12px 14px;border-radius:10px;color:#111;font:600 16px system-ui,sans-serif;cursor:pointer}
+#pickMenu button:active{background:#eef2f7}
+#pickMenu small{display:block;font-weight:400;font-size:13px;color:#5b6573;margin-top:2px}
 #partTag{position:absolute;top:70px;left:12px;right:12px;z-index:3;text-align:center;pointer-events:none}
 #partTag span{background:#000a;padding:6px 12px;border-radius:14px;font-size:14px}
 #strip{position:absolute;bottom:130px;left:0;right:0;display:flex;gap:6px;overflow-x:auto;padding:0 10px;z-index:3}
@@ -67,13 +72,19 @@ input{font:inherit;font-size:18px;padding:14px;border-radius:10px;border:1px sol
   <div id="ring"></div>
   <div id="flash"></div>
   <div id="topbar">
-    <button id="galBtn">🖼️ Gallery</button>
+    <button id="galBtn" aria-haspopup="true" aria-expanded="false">🖼️ Gallery ▾</button>
     <span class="mid"><button id="torch" class="tog">🔦 Light</button><button id="hq" class="tog">HQ</button></span>
     <button id="doneTop" class="pri">Done</button>
   </div>
   <div id="partTag"></div>
   <div id="camMsg"></div>
   <input id="gal" type="file" accept="image/*" multiple hidden>
+  <!-- Listing the picture types (not image/*) makes Android open its Files picker, which has Google Drive in its menu, instead of the gallery-only photo picker. -->
+  <input id="driveIn" type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" multiple hidden>
+  <div id="pickMenu" role="menu" hidden>
+    <button id="pickGal" role="menuitem" type="button">🖼️ Gallery<small>Photos on this phone</small></button>
+    <button id="pickDrive" role="menuitem" type="button">📁 Google Drive &amp; Files<small>Tap ☰ in the picker, then Drive</small></button>
+  </div>
   <div id="zoomWrap">🔍<input id="zoom" type="range" min="1" max="1" step="0.1" value="1"><span id="zoomVal">1x</span></div>
   <div id="strip"></div>
   <div id="controls">
@@ -531,7 +542,12 @@ vid.addEventListener('touchend', function () { d0 = 0; });
 vid.addEventListener('click', focusAt);
 $('done').onclick = $('doneTop').onclick = function () { if(!shooting) show('review'); };
 $('back').onclick = function () { if(!busy) show('cam'); };
-$('galBtn').onclick = function () { $('gal').click(); };
+function pickMenu(open) { $('pickMenu').hidden = !open; $('galBtn').setAttribute('aria-expanded', open ? 'true' : 'false'); }
+$('galBtn').onclick = function (e) { e.stopPropagation(); pickMenu($('pickMenu').hidden); };
+$('pickGal').onclick = function () { pickMenu(false); $('gal').click(); };
+$('pickDrive').onclick = function () { pickMenu(false); $('driveIn').click(); };
+document.addEventListener('click', function (e) { if (!$('pickMenu').hidden && !$('pickMenu').contains(e.target)) pickMenu(false); });
+$('driveIn').onchange = function () { return $('gal').onchange.call(this); };   // same handling as Gallery
 $('gal').onchange = async function () {
   var files = Array.prototype.slice.call(this.files); this.value = '';
   if(!files.length||busy||shooting)return;
