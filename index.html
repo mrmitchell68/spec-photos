@@ -48,7 +48,19 @@ input{font:inherit;font-size:18px;padding:14px;border-radius:10px;border:1px sol
 #banner.on{display:block}#bannerX{position:absolute;top:4px;right:4px;background:none;font-size:22px;padding:4px 10px}
 #camMsg{display:none;position:absolute;top:40%;left:16px;right:16px;z-index:4;background:#000c;padding:16px;border-radius:10px;text-align:center}
 #camMsg.on{display:block}a{color:#8ab4f8}.err{color:#f88}.muted{color:#999;font-size:14px}
-#zoomWrap{position:absolute;left:20px;right:20px;bottom:200px;z-index:3;display:none;align-items:center;gap:8px;color:#fff;font-weight:700}
+#labels{position:absolute;bottom:194px;left:0;right:0;z-index:3;padding:0 10px}
+.chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none}
+.chips button{flex:none;padding:10px 14px;border-radius:22px;background:#000a;border:1px solid #fff6;font-size:15px;white-space:nowrap}
+.chips button.act{background:#ffd54a;border-color:#ffd54a;color:#000;font-weight:700}
+.chips button i{font-style:normal;color:#7ee08f;font-weight:700}.chips button.act i{color:#0b5d1e}
+#labelPanel{background:#1c1c1c;border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px}
+#labelPanel .chips{display:grid;grid-auto-flow:column;grid-template-rows:repeat(2,auto);justify-content:start}
+#labelPanel .chips button{background:#333}
+#labelPanel form{display:flex;gap:8px}#labelPanel form input{flex:1;min-width:0}
+#grid .lb{display:block;font-size:12.5px;line-height:1.25;padding:3px 2px 0;overflow-wrap:anywhere}#grid .lb.none{color:#999}
+#grid img{cursor:pointer}#grid .sel img{outline:3px solid #ffd54a}
+#grid .sel::after{content:'✓';position:absolute;left:5px;top:5px;width:24px;height:24px;border-radius:50%;background:#ffd54a;color:#000;font-weight:700;text-align:center;line-height:24px}
+#zoomWrap{position:absolute;left:20px;right:20px;bottom:250px;z-index:3;display:none;align-items:center;gap:8px;color:#fff;font-weight:700}
 #zoomWrap input{flex:1;padding:0;background:none;border:0}
 #newpart{display:none;padding:14px;background:#3a2f00;border:1px solid #e0b000;border-radius:12px}
 #newpart button{display:block;width:100%;margin-top:8px;text-align:left}
@@ -60,7 +72,8 @@ input{font:inherit;font-size:18px;padding:14px;border-radius:10px;border:1px sol
 @media (orientation:landscape){
  #controls{top:0;bottom:0;left:auto;right:0;width:120px;height:auto;flex-direction:column;background:linear-gradient(90deg,transparent,#000a)}
  #strip{bottom:10px;right:130px}
- #zoomWrap{bottom:80px;right:140px}
+ #labels{bottom:76px;right:130px}
+ #zoomWrap{bottom:130px;right:140px}
 }
 [hidden]{display:none!important}
 #downloadLinks a,#savedList a{display:block;padding:10px;color:#8ab4f8;overflow-wrap:anywhere}
@@ -92,6 +105,7 @@ input{font:inherit;font-size:18px;padding:14px;border-radius:10px;border:1px sol
     <button id="pickDrive" role="menuitem" type="button">📁 Drive / Files<small>Tap ☰ in the picker, then Drive</small></button>
   </div>
   <div id="zoomWrap">🔍<input id="zoom" type="range" min="1" max="1" step="0.1" value="1"><span id="zoomVal">1x</span></div>
+  <div id="labels" class="chips" role="group" aria-label="Label for the next photos"></div>
   <div id="strip"></div>
   <div id="controls">
     <span style="width:70px"></span>
@@ -105,6 +119,11 @@ input{font:inherit;font-size:18px;padding:14px;border-radius:10px;border:1px sol
     <h2 id="revTitle" style="margin:0">Review</h2><button id="back">📷 Shoot more</button>
   </div>
   <div id="grid"></div>
+  <div id="labelPanel" hidden>
+    <b id="labelHead"></b>
+    <div id="revLabels" class="chips"></div>
+    <form id="labelForm"><input id="labelText" maxlength="80" placeholder="Or type a label" autocomplete="off" aria-label="Type a label"><button class="pri" type="submit">Apply</button></form>
+  </div>
   <form id="folderForm">
   <label for="part">Name the folder</label>
   <input id="part" list="parts" placeholder="Part number or name" autocomplete="off" maxlength="100">
@@ -158,7 +177,7 @@ function msg(t, err) { $('msg').className = err ? 'err' : ''; $('msg').textConte
 
 function show(id) {
   ['cam', 'review', 'saved'].forEach(function (s) { $(s).classList.toggle('on', s === id); });
-  if (id === 'cam') { startCam(); paintPartTag(); } else stopCam();
+  if (id === 'cam') { startCam(); paintPartTag(); paintLabels(); } else stopCam();
   if (id === 'review') renderReview();
   if (id === 'saved') renderSaved();
 }
@@ -233,7 +252,7 @@ function store(mode, work) {
     });
   });
 }
-function photoRow(p) {return {id:p.id,blob:p.blob,thumb:p.thumb,at:p.at,archive:p.archive||null};}
+function photoRow(p) {return {id:p.id,blob:p.blob,thumb:p.thumb,at:p.at,label:p.label||'',archive:p.archive||null};}
 function keep(p) {return store('readwrite',function(s){return s.put(photoRow(p));});}
 function forget(id) { return store('readwrite', function (s) { return s.delete(id); }); }
 function setUploadPart(part, ids, manual, at, check) {
@@ -249,7 +268,7 @@ function restore() {
       if(r && r.id==='!batch-folder' && r.part){uploadPart=r.part; batchIds=Array.isArray(r.ids)?r.ids:[]; manualBatch=!!r.manual; batchAt=r.sentAt||Date.now(); checkDriveFirst=!!r.checkFirst;}
       else if (r && r.id && r.blob) {
         var url=URL.createObjectURL(r.blob);
-        var rec={id:r.id,blob:r.blob,thumb:r.thumb,at:r.at,archive:r.archive,url:url,preview:r.thumb?URL.createObjectURL(r.thumb):url};
+        var rec={id:r.id,blob:r.blob,thumb:r.thumb,at:r.at,label:r.label||'',archive:r.archive,url:url,preview:r.thumb?URL.createObjectURL(r.thumb):url};
         (r.archive?archived:photos).push(rec);
       }
     });
@@ -309,6 +328,7 @@ function setupTrack(s) {
 function paintHq() { $('hq').classList.toggle('act', hqOn()); $('hq').textContent = hqOn() ? 'HQ on' : 'HQ off'; }
 function paintPartTag() {
   var p = $('part').value.trim(), t = $('partTag'); t.innerHTML = '';
+  p = [p, nowLabel].filter(Boolean).join(' · ');
   if (p) { var s = document.createElement('span'); s.textContent = p; t.appendChild(s); }
 }
 function setZoom(v) {
@@ -389,8 +409,9 @@ function stillJpeg() {
   var timeout = new Promise(function (_, rej) { setTimeout(function () { rej(new Error('slow')); }, 5000); });
   return Promise.race([grabber.takePhoto(), timeout]).then(blobToJpeg).catch(function () { return frameJpeg(); });
 }
-async function addPhoto(blob) {
-  var p={id:newId(),blob:blob,at:Date.now()};
+async function addPhoto(blob, label) {
+  var p={id:newId(),blob:blob,at:Date.now(),label:label||''};
+  if(p.label) { try { p.blob=blob=await labelJpeg(blob,p.label); } catch(e) { p.label=''; } }
   try { p.thumb=await blobToJpeg(blob,480); } catch(e) {}
   await keep(p); // no "saved" thumbnail before the photo write finishes
   p.url=URL.createObjectURL(blob); p.preview=p.thumb?URL.createObjectURL(p.thumb):p.url;
@@ -400,12 +421,81 @@ function shoot() {
   var v = $('video');
   if (!stream || v.readyState<2 || !v.videoWidth) { camMsg('Camera not ready. Use ➕ Add or allow camera access.'); return; }
   if(shooting||busy)return;
+  var label = nowLabel;   // the label picked when the button was pressed
   shooting = true; $('shutter').classList.add('wait');
   $('flash').style.opacity = 1; setTimeout(function () { $('flash').style.opacity = 0; }, 90);
   if (navigator.vibrate) navigator.vibrate(30);
-  (hqOn() ? stillJpeg() : frameJpeg()).then(addPhoto)
+  (hqOn() ? stillJpeg() : frameJpeg()).then(function (b) { return addPhoto(b, label); })
     .catch(function (e) { banner('Photo not taken: ' + (e.message || e)); })
     .then(function () { shooting = false; $('shutter').classList.remove('wait'); });
+}
+
+/* ---------- labels ----------
+   Pick a label, then shoot: it goes on every photo until you pick another one. Fix it any time on the Review screen.
+   The label is written inside the JPEG (EXIF ImageDescription, with Software "Spec Photos"), so it goes to Drive with the
+   picture and the upload script stays as it is. Tooling Job Log reads it back in Get Grok photos.
+   The names match the Job Log's own labels and Setup photos sections. */
+var LABELS = ['Mold front view (A - cavity side)','Mold rear view (B - core side)','Mold side view (left)','Mold side view (right)','Mold top view','Mold bottom view','Mold insert detail',
+  'Finished part - top view','Finished part - bottom view','Finished part - front edge view','Side profile view','Part','Gate','Runner','Ejector side','Nozzle tip','Mold clamps','Ejector rods & sizes','Water hoses','Thermolator & hot runner','Hydraulics','Air lines','Press screen','Defect','Label / box'];
+var nowLabel = '', picked = {};
+function exifLabel(label) {
+  var enc = new TextEncoder(), vals = [[0x010E, label], [0x0131, 'Spec Photos']].map(function (e) { var b = enc.encode(e[1]), z = new Uint8Array(b.length + 1); z.set(b); return [e[0], z]; });
+  var head = 8 + 2 + 12 * vals.length + 4, size = head; vals.forEach(function (v) { if (v[1].length > 4) size += v[1].length + v[1].length % 2; });
+  var out = new Uint8Array(10 + size), d = new DataView(out.buffer), at = head, T = 10;
+  d.setUint16(0, 0xFFE1); d.setUint16(2, 8 + size); out.set(enc.encode('Exif'), 4);
+  d.setUint16(T, 0x4949); d.setUint16(T + 2, 42, true); d.setUint32(T + 4, 8, true); d.setUint16(T + 8, vals.length, true);
+  vals.forEach(function (v, i) {
+    var p = T + 10 + 12 * i; d.setUint16(p, v[0], true); d.setUint16(p + 2, 2, true); d.setUint32(p + 4, v[1].length, true);
+    if (v[1].length <= 4) out.set(v[1], p + 8); else { d.setUint32(p + 8, at, true); out.set(v[1], T + at); at += v[1].length + v[1].length % 2; }
+  });
+  return out;
+}
+// Returns the same picture with this label inside (an older label is taken out first). The picture itself is not re-compressed.
+async function labelJpeg(blob, label) {
+  var b = new Uint8Array(await blob.arrayBuffer()); if (b[0] !== 0xFF || b[1] !== 0xD8) return blob;
+  var parts = [b.subarray(0, 2)], i = 2, put = false, seg = label ? exifLabel(label) : null;
+  while (i + 4 <= b.length && b[i] === 0xFF && b[i + 1] >= 0xE0 && b[i + 1] <= 0xEF) {
+    var len = 2 + b[i + 2] * 256 + b[i + 3], exif = b[i + 1] === 0xE1 && b[i + 4] === 0x45 && b[i + 5] === 0x78;
+    if (b[i + 1] !== 0xE0 && seg && !put) { parts.push(seg); put = true; }
+    if (!exif) parts.push(b.subarray(i, i + len));
+    i += len;
+  }
+  if (seg && !put) parts.push(seg);
+  parts.push(b.subarray(i));
+  return new Blob(parts, { type: 'image/jpeg' });
+}
+async function setLabel(p, label) {
+  var blob = await labelJpeg(p.blob, label), was = p.url;
+  await keep(Object.assign({}, p, { blob: blob, label: label }));
+  p.blob = blob; p.label = label; p.url = URL.createObjectURL(blob); if (p.preview === was) p.preview = p.url; URL.revokeObjectURL(was);
+}
+function labelCounts() { var n = {}; photos.forEach(function (p) { if (p.label) n[p.label] = (n[p.label] || 0) + 1; }); return n; }
+function labelChips(root, now, pick, extra) {
+  var n = labelCounts(), list = LABELS.slice(), left = root.scrollLeft; photos.forEach(function (p) { if (p.label && list.indexOf(p.label) < 0) list.push(p.label); });
+  if (now && list.indexOf(now) < 0) list.push(now);
+  root.innerHTML = '';
+  function chip(t, on, fn, c) { var b = document.createElement('button'); b.type = 'button'; b.textContent = t; if (c) { var k = document.createElement('i'); k.textContent = ' ✓' + c; b.appendChild(k); } b.classList.toggle('act', on); b.setAttribute('aria-pressed', String(on)); b.onclick = fn; root.appendChild(b); }
+  chip('No label', now === '', function () { pick(''); });
+  if (extra) chip('✎ Type…', false, extra);
+  list.forEach(function (t) { chip(t, now === t, function () { pick(t); }, n[t]); });
+  root.scrollLeft = left;
+}
+function paintLabels() {
+  labelChips($('labels'), nowLabel, function (t) { nowLabel = t; paintLabels(); paintPartTag(); },
+    function () { var t = prompt('Label for the next photos', nowLabel); if (t !== null) { nowLabel = t.replace(/\s+/g, ' ').trim().slice(0, 80); paintLabels(); paintPartTag(); } });
+}
+function pickedPhotos() { return photos.filter(function (p) { return picked[p.id]; }); }
+function paintLabelPanel() {
+  var L = pickedPhotos(), n = L.length; $('labelPanel').hidden = !photos.length;
+  $('labelHead').textContent = n ? 'Label ' + (n === 1 ? 'this photo' : 'these ' + n + ' photos') : 'Tap photos to label or fix them';
+  $('revLabels').hidden = $('labelForm').hidden = !n;
+  if (n) labelChips($('revLabels'), L.every(function (p) { return (p.label || '') === (L[0].label || ''); }) ? L[0].label || '' : null, applyLabel);
+}
+async function applyLabel(t) {
+  if (busy) return; var L = pickedPhotos(); if (!L.length) return;
+  busy = true; try { for (var i = 0; i < L.length; i++) await setLabel(L[i], t); picked = {}; $('labelText').value = ''; }
+  catch (e) { banner('Could not save the label: ' + (e.message || e)); }
+  finally { busy = false; renderReview(); }
 }
 
 /* ---------- thumbnails + review ---------- */
@@ -414,6 +504,7 @@ function syncStrip() {
   var currentPhotos=visiblePhotos();
   currentPhotos.slice(-8).forEach(function (p) { var im = new Image(); im.decoding='async'; im.src=p.preview; st.appendChild(im); });
   if (st.lastChild) st.lastChild.scrollIntoView({ inline: 'end' });
+  if(current()==='cam') paintLabels();
   $('badge').textContent=currentPhotos.length; $('badge').style.display=currentPhotos.length?'block':'none';
 }
 function renderReview() {
@@ -426,8 +517,13 @@ function renderReview() {
       if(busy || batchIds.indexOf(p.id)>=0 || visiblePhotos().indexOf(p)<0)return; var i = photos.indexOf(p); if (i < 0) return;
       forget(p.id).then(function(){ photos.splice(photos.indexOf(p),1); closePhoto(p); syncStrip(); renderReview(); },function(){msg('Could not remove the photo from this phone.',true);});
     };
-    d.appendChild(im); d.appendChild(x); g.appendChild(d);
+    var lb=document.createElement('span'); lb.className='lb'+(p.label?'':' none'); lb.textContent=p.label||'No label';
+    im.alt=p.label||'Photo without a label'; d.classList.toggle('sel',!!picked[p.id]); im.tabIndex=0; im.setAttribute('role','button'); im.setAttribute('aria-pressed',String(!!picked[p.id]));
+    im.onclick=function(){ if(busy)return; if(picked[p.id]) delete picked[p.id]; else picked[p.id]=1; d.classList.toggle('sel',!!picked[p.id]); im.setAttribute('aria-pressed',String(!!picked[p.id])); paintLabelPanel(); };
+    im.onkeydown=function(e){ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); im.onclick(); } };
+    d.appendChild(im); d.appendChild(x); d.appendChild(lb); g.appendChild(d);
   });
+  paintLabelPanel();
   $('revTitle').textContent='Review ('+currentPhotos.length+')';
   $('upload').textContent=busy?'Saving originals…':uploadPart&&!manualBatch?'Retry upload':'Done';
   $('part').disabled=busy || !!uploadPart;
@@ -512,7 +608,7 @@ async function archiveCurrent(){
     });
     photos=photos.filter(function(p){return selected.indexOf(p)<0;}); archived=archived.concat(tagged);
     uploadPart='';batchIds=[];batchAt=0;manualBatch=false;checkDriveFirst=false;
-    $('part').value='';savePart();$('downloadLinks').innerHTML=''; msg('The previous batch is still on this phone under Saved batches.');
+    nowLabel='';$('part').value='';savePart();$('downloadLinks').innerHTML=''; msg('The previous batch is still on this phone under Saved batches.');
     syncStrip();show('cam');
   } catch(e){msg('Could not save the previous batch on this phone. Nothing was removed.',true);}
   finally{busy=false;renderReview();}
@@ -542,7 +638,7 @@ async function upload(){
       await forget(p.id);photos.splice(photos.indexOf(p),1);selected.shift();closePhoto(p);done++;
       $('bar').firstElementChild.style.width=(100*done/total)+'%';
     }
-    await setUploadPart('');
+    await setUploadPart(''); nowLabel='';   // the next part starts without a label
     if(!isKnown(last.folderName)){known.push(last.folderName);fillParts(known);}
     var dst=$('msg');dst.className='';dst.textContent='✅ '+done+' saved to '+last.folderName+'. ';
     try{var url=new URL(last.folderUrl);if(url.origin==='https://drive.google.com'){var a=document.createElement('a');a.href=url.href;a.target='_blank';a.rel='noopener';a.textContent='Open folder';dst.appendChild(a);}}catch(e){}
@@ -608,6 +704,7 @@ $('gal').onchange = async function () {
 $('part').value = pref('specAppPart') || '';
 $('part').addEventListener('input', savePart);
 $('folderForm').onsubmit=function(e){e.preventDefault();upload();};
+$('labelForm').onsubmit=function(e){e.preventDefault();var t=$('labelText').value.replace(/\s+/g,' ').trim();if(t)applyLabel(t);else $('labelText').focus();};
 $('shareDrive').onclick=shareCurrent;
 $('showDownloads').onclick=downloadCurrent;
 $('newBatch').onclick=archiveCurrent;
