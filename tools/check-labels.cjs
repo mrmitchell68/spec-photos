@@ -1,4 +1,4 @@
-// Labels: picked before shooting, fixed on Review, kept after a restart, and written inside the JPEG. No sign-in, nothing leaves this machine.
+// Labels: picked before shooting, fixed on Review, kept after a restart, and written inside the JPEG. Nothing leaves this machine.
 //   node tools/check-labels.cjs   (needs Playwright; TJL_SHOTS=<folder> saves screenshots and the test pictures)
 const {chromium}=require('playwright'),assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),path=require('node:path');
 const ROOT=path.join(__dirname,'..'),OUT=process.env.TJL_SHOTS||'';
@@ -10,6 +10,8 @@ const b=await chromium.launch({args:['--no-sandbox','--use-fake-device-for-media
 try{
 const c=await b.newContext({isMobile:true,hasTouch:true,viewport:{width:390,height:844},deviceScaleFactor:2,permissions:['camera'],serviceWorkers:'block'}),pg=await c.newPage(),errors=[];pg.on('pageerror',e=>errors.push(e.message));
 await pg.route(/^https?:\/\/(?!localhost)/,r=>r.abort());
+// someone already approved on this phone (login.js); with no signal the app opens from that
+await pg.addInitScript(()=>{const n=Date.now();localStorage.setItem('login.session',JSON.stringify({uid:'u1',email:'a@b.co',id:'t',refresh:'r',until:n+36e5}));localStorage.setItem('login.access',JSON.stringify({uid:'u1',app:'spec',owner:false,at:n}));});
 await pg.goto('http://localhost:'+srv.address().port+'/');await pg.waitForFunction(()=>{const v=document.querySelector('#video');return v.videoWidth>0&&v.readyState>=2;});
 const snap=async()=>{const k=await pg.evaluate(()=>+document.querySelector('#badge').textContent);await pg.click('#shutter');await pg.waitForFunction(k=>+document.querySelector('#badge').textContent===k+1&&!document.querySelector('#shutter').classList.contains('wait'),k);};
 const chip=(root,t)=>pg.locator(root+' button').filter({hasText:t}).first().click(),shot=async n=>{if(OUT)await pg.screenshot({path:path.join(OUT,n+'.png')});};

@@ -94,7 +94,7 @@ input{font:inherit;font-size:18px;padding:14px;border-radius:10px;border:1px sol
   <div id="flash"></div>
   <div id="topbar">
     <button id="galBtn" aria-haspopup="true" aria-expanded="false" style="white-space:nowrap">➕ Add ▾</button>
-    <span class="mid"><button id="torch" class="tog">🔦 Light</button><button id="hq" class="tog">HQ</button></span>
+    <span class="mid"><button class="loginBtn" type="button" aria-label="Login">👤<span class="login-badge" hidden></span></button><button id="torch" class="tog">🔦 Light</button><button id="hq" class="tog">HQ</button></span>
     <button id="doneTop" class="pri">Done</button>
   </div>
   <div id="partTag"></div>
@@ -140,7 +140,7 @@ input{font:inherit;font-size:18px;padding:14px;border-radius:10px;border:1px sol
   </div>
   <button id="newBatch" type="button" class="wide" hidden>Start another batch</button>
   <button class="install wide">📲 Install as app</button>
-  <div class="foot"><span id="who" class="muted">Photos stay on this phone until you send them.</span><button id="savedBatches" type="button">Saved batches</button></div>
+  <div class="foot"><span id="who" class="muted">Photos stay on this phone until you send them.</span><button id="savedBatches" type="button">Saved batches</button><button class="loginBtn" type="button">👤 Login <span class="login-badge" hidden></span></button></div>
 </section>
 
 <section id="saved" class="screen pad">
@@ -149,12 +149,10 @@ input{font:inherit;font-size:18px;padding:14px;border-radius:10px;border:1px sol
   <div id="savedList"></div>
 </section>
 
+<script src="login.js"></script>
 <script type="module">
 /* ---------- settings ---------- */
 var API_URL = 'https://script.google.com/macros/s/AKfycbzZhfG4_W7a8hduNiqqUc7HDSWd6AHH0cunM_culXl-u4lFacQjityzqfEdnEv21I_u8w/exec';
-var OWNER = 'mrmitchell68@gmail.com';
-var FIREBASE = { apiKey: 'AIzaSyAlq2gpHBKFWHbS2axqpQiuv5SR0qf5-aI', authDomain: 'tooling-job-log.firebaseapp.com', projectId: 'tooling-job-log', appId: '1:693994162168:web:5c9c79f3871a254de6780d' };
-var FB_SDK = 'https://www.gstatic.com/firebasejs/12.19.0/';
 var MAX = 2400, QUALITY = 0.85;
 var RETRY_WAITS = [2000, 5000];
 
@@ -164,7 +162,7 @@ var stream = null, track = null, caps = {}, grabber = null, busy = false, shooti
 var android=/Android/i.test(navigator.userAgent), draftReady, uploadPart='', batchIds=[], batchAt=0, manualBatch=false, checkDriveFirst=false;
 var archived=[];
 var draftError = false;
-var F = null, auth = null, user = null, ready = false;
+var ready = false;   // true while this person is signed in and approved (login.js)
 var $ = function (id) { return document.getElementById(id); };
 
 function banner(t) { $('bannerTxt').textContent = t; $('banner').classList.add('on'); }
@@ -184,36 +182,18 @@ function show(id) {
 function visiblePhotos() { return photos; }
 function current() { return ['cam', 'review', 'saved'].filter(function (s) { return $(s).classList.contains('on'); })[0]; }
 
-/* ---------- reuse an existing owner session without any interactive sign-in ---------- */
-function isOwner(u) { return !!u && String(u.email||'').toLowerCase()===OWNER; }
-async function startAuth() {
-  try {
-    var app=await import(FB_SDK+'firebase-app.js');
-    F=await import(FB_SDK+'firebase-auth.js');
-    // No popup or redirect resolver. Firebase may silently refresh an existing authorized session.
-    auth=F.initializeAuth(app.initializeApp(FIREBASE,'spec-photos'),{
-      persistence:[F.indexedDBLocalPersistence,F.browserLocalPersistence]
-    });
-    F.onAuthStateChanged(auth,function(u){
-      var was=ready; user=u; ready=isOwner(u);
-      $('who').textContent=ready?'Using your saved Drive connection.':'Photos stay on this phone until you send them.';
-      if(ready&&!was)loadParts();
-      if(current()==='review')renderReview();
-    },function(){user=null;ready=false;});
-  } catch(e){user=null;ready=false;}
-}
-async function token(force) {
-  if(!isOwner(user))throw Object.assign(new Error('No saved Drive connection.'),{auth:true,final:true});
-  try { return await user.getIdToken(!!force); }
-  catch(e){
-    if(!/network|timeout/i.test(String(e && e.code || ''))) {ready=false;throw Object.assign(new Error('Your saved Drive connection is no longer available.'),{auth:true,final:true});}
-    throw e;
-  }
+/* ---------- sign-in (login.js): only people the owner approved get past the login screen ---------- */
+function loginChanged() {
+  var was=ready; ready=Login.allowed();
+  $('who').textContent='Photos stay on this phone until you send them.';
+  if(!ready){ stopCam(); return; }
+  if(!was){ loadParts(); if(current()==='cam')startCam(); }
+  if(current()==='review')renderReview();
 }
 
 /* ---------- talking to the Spec Photos script ---------- */
 async function call(body, retried) {
-  body.idToken = await token(retried);
+  body.idToken = await Login.token(retried);
   var r = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
   var j = await r.json();
   if (j.ok) return j;
@@ -265,7 +245,7 @@ function currentBatch(){ return photos.filter(function(p){return batchIds.indexO
 function restore() {
   return store('readonly', function (s) { return s.getAll(); }).then(function (rows) {
     (rows || []).sort(function (a, b) { return (a.at||0) - (b.at||0); }).forEach(function (r) {
-      if(r && r.id==='!batch-folder' && r.part){uploadPart=r.part; batchIds=Array.isArray(r.ids)?r.ids:[]; manualBatch=!!r.manual; batchAt=r.sentAt||Date.now(); checkDriveFirst=!!r.checkFirst;}
+      if(r && r.id==='!batch-folder' && r.part){uploadPart=r.part; batchIds=Array.isArray(r.ids)?r.ids:[]; batchAt=r.sentAt||Date.now(); checkDriveFirst=!!r.checkFirst||!!r.manual;}
       else if (r && r.id && r.blob) {
         var url=URL.createObjectURL(r.blob);
         var rec={id:r.id,blob:r.blob,thumb:r.thumb,at:r.at,label:r.label||'',archive:r.archive,url:url,preview:r.thumb?URL.createObjectURL(r.thumb):url};
@@ -291,7 +271,7 @@ function newId() {
 
 /* ---------- camera ---------- */
 function startCam() {
-  if(stream||camOpening||document.hidden)return;
+  if(!ready||stream||camOpening||document.hidden)return;
   camMsg('');
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { camMsg('Live camera not available here. Use ➕ Add.'); return; }
   camOpening=true; var request=++camRequest;
@@ -531,9 +511,9 @@ function renderReview() {
   $('upload').disabled=busy||!currentPhotos.length;
   $('upload').hidden=Boolean(uploadPart&&manualBatch);
   var remaining=uploadPart?currentBatch():[];
-  var showShare=Boolean(!busy && remaining.length && (manualBatch || !ready || checkDriveFirst));
+  var showShare=Boolean(!busy && remaining.length && checkDriveFirst && Login.isOwner());
   $('sharePanel').hidden=!showShare;
-  $('newBatch').hidden=!showShare;
+  $('newBatch').hidden=Boolean(busy || !remaining.length);
   if(showShare){
     $('shareHelp').textContent=(checkDriveFirst?'Some files may already be in Drive. Check the folder before sharing again. ':'Saved on this phone. ')+
       'Choose Drive and save in DCT → Spec Photos → '+uploadPart+'.';
@@ -627,8 +607,8 @@ async function upload(){
   var total=selected.length, done=0, last=null, unlogged=0;
   busy=true;renderReview();$('downloadLinks').innerHTML='';
   try{
-    await setUploadPart(part,ids,noDirect,at,checkDriveFirst);
-    if(noDirect){msg('Originals saved on this phone. Use Share to Drive when ready.');return;}
+    await setUploadPart(part,ids,false,at,checkDriveFirst);
+    if(noDirect){msg('No signal. The photos are saved on this phone. Tap Retry upload when the signal is back.',true);return;}
     $('bar').style.display='block';$('bar').firstElementChild.style.width='0';
     while(selected.length){
       var label='Uploading '+(done+1)+' of '+total+'…';msg(label);
@@ -641,12 +621,12 @@ async function upload(){
     await setUploadPart(''); nowLabel='';   // the next part starts without a label
     if(!isKnown(last.folderName)){known.push(last.folderName);fillParts(known);}
     var dst=$('msg');dst.className='';dst.textContent='✅ '+done+' saved to '+last.folderName+'. ';
-    try{var url=new URL(last.folderUrl);if(url.origin==='https://drive.google.com'){var a=document.createElement('a');a.href=url.href;a.target='_blank';a.rel='noopener';a.textContent='Open folder';dst.appendChild(a);}}catch(e){}
+    try{var url=new URL(last.folderUrl);if(Login.isOwner()&&url.origin==='https://drive.google.com'){var a=document.createElement('a');a.href=url.href;a.target='_blank';a.rel='noopener';a.textContent='Open folder';dst.appendChild(a);}}catch(e){}
     if(unlogged)dst.appendChild(document.createTextNode(' ('+unlogged+' not written to the Photo Log.)'));
   }catch(e){
-    var hint=e.auth?'No saved Drive connection. Use Share to Drive.':'Upload not confirmed. You can retry, or check Drive before using Share to Drive.';
+    var hint=(e.auth?(e.message||'This login can’t upload right now.')+' ':'Upload not confirmed. ')+'The photos are still on this phone. Tap Retry upload.';
     if(uploadPart) {
-      try {await setUploadPart(uploadPart,ids,!!e.auth,at,!e.auth);} catch(err) {checkDriveFirst=true;}
+      try {await setUploadPart(uploadPart,ids,false,at,!e.auth);} catch(err) {checkDriveFirst=true;}
     }
     msg(uploadPart?hint:'The folder name could not be saved. Your original photos are still on this phone.',true);
   }finally{busy=false;$('bar').style.display='none';syncStrip();renderReview();}
@@ -715,8 +695,11 @@ document.addEventListener('visibilitychange', function () {
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(function () {});
 
+document.querySelectorAll('.loginBtn').forEach(function(b){b.onclick=function(){Login.open();};});
 draftReady=restore();
+Login.onChange(loginChanged);
+Login.start('spec');
 show('cam');
-startAuth();
+loginChanged();
 </script>
 </body></html>
