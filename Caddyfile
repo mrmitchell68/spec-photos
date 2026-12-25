@@ -1,0 +1,51 @@
+# Web server settings for the Railway address (Railway uses this file instead of its built-in one).
+# Its built-in security rule blocks blob: and data: addresses. The app shows every picture stored on the device through a blob:
+# address, so all pictures were broken there. This is Railway's own file with those two allowed. GitHub Pages ignores this file.
+{
+	admin off
+	persist_config off
+	auto_https off
+
+	log {
+		format json
+	}
+
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+
+:{$PORT:80} {
+	log {
+		format json
+	}
+
+	respond /health 200
+
+	header {
+		X-XSS-Protection "1; mode=block"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		# 'unsafe-eval' and blob: scripts: the text reader, background remover and HEIC converter run as workers that need them
+		Content-Security-Policy "default-src 'self' data: blob:; img-src 'self' data: blob: https: *; style-src 'self' 'unsafe-inline' https: *; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https: *; worker-src 'self' blob:; font-src 'self' data: https: *; connect-src 'self' data: blob: https: *; media-src 'self' data: blob: https: *; object-src 'none'; frame-src 'self' data: blob: https: *;"
+		-Server
+	}
+
+	root * .
+
+	file_server {
+		hide .git .env* Caddyfile
+	}
+
+	encode {
+		gzip
+		zstd
+	}
+
+	try_files {path} {path}.html {path}/index.html
+
+	handle_errors {
+		rewrite * /{err.status_code}.html
+		file_server
+	}
+}
