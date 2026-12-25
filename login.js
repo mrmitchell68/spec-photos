@@ -1,20 +1,24 @@
-/* Login + owner approval, shared by Spec Photos and Tooling Job Log (the same file is in both repositories).
-   Accounts live in Firebase project tooling-job-log (email + password). A plain username is stored as <username>@login.uniquelyurs.com.
-   logins/{uid} in Firestore says who may use which app. Only the owner (config/app.ownerUid) can approve or block; that is
-   enforced by firestore.rules, and photo uploads are checked again by the "Spec Photo Upload" Apps Script. This file is only the screen.
+/* Login + administrator controls. The same file is in Spec Photos and Tooling Job Log.
+   Every app has its own logins: "pat" in Spec Photos is the account pat@spec.login.uniquelyurs.com, "pat" in the Job Log is
+   pat@tooling.login.uniquelyurs.com, each with its own password and approval. (Accounts live in Firebase project tooling-job-log.)
+   The administrator is config/app.ownerUid and signs in to both with their own email.
+   logins/{uid} in Firestore says who may come in. Only the administrator can approve, block or delete. That is enforced by
+   firestore.rules, and by the "Spec Photo Upload" Apps Script, which also does the two things only a Google account can do:
+   erase an account completely and set a new password. This file is only the screen.
    Uses Google's REST addresses directly, so there is no library to download. */
 (function () {
   'use strict';
   var KEY = 'AIzaSyAlq2gpHBKFWHbS2axqpQiuv5SR0qf5-aI', PROJECT = 'tooling-job-log';   // public by design: it only names the project
   var ID = 'https://identitytoolkit.googleapis.com/v1/accounts:', TOK = 'https://securetoken.googleapis.com/v1/token';
   var ROOT = 'projects/' + PROJECT + '/databases/(default)/documents', FS = 'https://firestore.googleapis.com/v1/';
-  var USER_DOMAIN = '@login.uniquelyurs.com';
+  var DOMAIN = '.login.uniquelyurs.com';
+  var SCRIPT = 'https://script.google.com/macros/s/AKfycbzZhfG4_W7a8hduNiqqUc7HDSWd6AHH0cunM_culXl-u4lFacQjityzqfEdnEv21I_u8w/exec';
   var APPS = { spec: 'Spec Photos', tooling: 'Tooling Job Log' };
-  var OFFLINE_DAYS = 30, RECHECK = 5 * 60000, WAIT_POLL = 10000;
+  var OFFLINE_DAYS = 30, RECHECK = 2 * 60000, WAIT_POLL = 10000;
   var S_KEY = 'login.session', A_KEY = 'login.access';
 
-  var app = '', session = read(S_KEY), state = 'start', note = '', signup = false, owner = false, people = [], waiting = 0;
-  var opened = false, resolveStart, listeners = [], timer = 0, lastCheck = 0, checking = null, refreshing = null, root = null, panel = null;
+  var app = '', session = null, state = 'start', note = '', signup = false, owner = false, people = [], waiting = 0;
+  var opened = false, resolveStart, listeners = [], timer = 0, lastCheck = 0, checking = null, refreshing = null, root = null, panel = null, tab = 0, tabs = [], said = '', lastSeen = 0, fresh = '';
 
   function read(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }
   function write(k, v) { try { if (v) localStorage.setItem(k, JSON.stringify(v)); else localStorage.removeItem(k); } catch (e) {} }
@@ -94,14 +98,23 @@
     if (timeField) w.updateTransforms = [{ fieldPath: timeField, setToServerValue: 'REQUEST_TIME' }];
     return store(ROOT + ':commit', { method: 'POST', body: JSON.stringify({ writes: [w] }) });
   }
+  // The Apps Script checks again that it is the administrator asking.
+  async function script(body, again) {
+    body.idToken = await token(again);
+    var j = await http(SCRIPT, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
+    if (j.ok) return j;
+    if (j.auth && !again && /expired/i.test(j.error || '')) return script(body, true);
+    throw fail('SCRIPT', j.error || 'The upload script didn’t answer.');
+  }
 
   /* ---------- names ---------- */
   function toEmail(v) {
     v = String(v || '').trim().toLowerCase();
     if (v.indexOf('@') >= 0) return /^[^\s@\/]+@[^\s@\/]+\.[^\s@\/]+$/.test(v) ? v : '';
-    return /^[a-z0-9][a-z0-9._-]{1,28}[a-z0-9]$/.test(v) && v.indexOf('..') < 0 ? v + USER_DOMAIN : '';
+    return /^[a-z0-9][a-z0-9._-]{1,28}[a-z0-9]$/.test(v) && v.indexOf('..') < 0 ? v + '@' + app + DOMAIN : '';
   }
-  function toUser(email) { email = String(email || ''); return email.slice(-USER_DOMAIN.length) === USER_DOMAIN ? email.slice(0, -USER_DOMAIN.length) : email; }
+  function appOf(email) { var m = /@([a-z]+)\.login\.uniquelyurs\.com$/.exec(String(email || '')); return m && APPS[m[1]] ? m[1] : ''; }
+  function toUser(email) { email = String(email || ''); return appOf(email) ? email.split('@')[0] : email.replace(/@login\.uniquelyurs\.com$/, ''); }
   function words(e) {
     var c = e && e.code || '';
     if (/INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD|EMAIL_NOT_FOUND/.test(c)) return 'Username or password is wrong.';
@@ -111,8 +124,9 @@
     if (c === 'USER_DISABLED') return 'This login has been turned off.';
     if (c === 'TOO_MANY_ATTEMPTS_TRY_LATER') return 'Too many tries. Wait a few minutes and try again.';
     if (c === 'NETWORK') return 'No signal, or Google didn’t answer. Try again.';
-    if (c === 'REFERRER') return 'This web address is not allowed to use the login yet. The owner has to add it to the Firebase API key.';
+    if (c === 'REFERRER') return 'This web address is not allowed to use the login yet. The administrator has to add it to the Firebase API key.';
     if (c === 'OPERATION_NOT_ALLOWED' || c === 'ADMIN_ONLY_OPERATION') return 'New logins are turned off in Firebase.';
+    if (c === 'SCRIPT') return e.message;
     if (e && e.status === 403) return 'The login rules are not published in Firebase yet.';
     return 'Something went wrong (' + (c || e && e.message || 'unknown') + ').';
   }
@@ -134,18 +148,22 @@
         var cfg = await getDoc('config/app');
         if (session !== s) return;
         if (cfg && cfg.ownerUid === s.uid) { lastCheck = Date.now(); letIn(true); return; }
+        if (appOf(s.email) !== app) { write(A_KEY, null); owner = false; set('other'); return; }
         var me = await getDoc('logins/' + s.uid);
+        if (session !== s) return;
+        if (!me && fresh !== s.uid) { write(A_KEY, null); owner = false; set('removed'); return; }
         if (!me) {
           await commit(s.uid, { uid: s.uid, email: s.email, name: (s.name || toUser(s.email)).slice(0, 80), status: 'pending', spec: false, tooling: false, asked: [app] }, true, 'at');
-          me = { status: 'pending', asked: [app] };
+          me = { status: 'pending' };
         }
+        fresh = '';
         if (session !== s) return;
         lastCheck = Date.now();
+        if (me.name && s.name !== me.name) { s.name = me.name; write(S_KEY, s); }
+        if (Date.now() - lastSeen > 30 * 60000) { lastSeen = Date.now(); commit(s.uid, { uid: s.uid }, false, 'seen').catch(function () {}); }
         if (me.status === 'approved' && me[app] === true) { letIn(false); return; }
         write(A_KEY, null); owner = false;
-        if (me.status === 'blocked') { set('blocked'); return; }
-        if ((me.asked || []).indexOf(app) < 0) await commit(s.uid, { asked: (me.asked || []).concat(app) }, false);
-        set('pending');
+        set(me.status === 'blocked' ? 'blocked' : 'pending');
       } catch (e) {
         if (session !== s) return;
         // No signal: someone already approved on this phone keeps working. Anything sent is still checked by Google.
@@ -169,7 +187,7 @@
     badge();
   }
 
-  /* ---------- owner: approve and block ---------- */
+  /* ---------- administrator: approve, block, delete ---------- */
   async function loadPeople() {
     var all = [], page = '';
     do {
@@ -179,12 +197,19 @@
     people = all.sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); });
     waiting = people.filter(isWaiting).length; badge();
   }
-  function wants(p) { return Object.keys(APPS).filter(function (a) { return (p.asked || []).indexOf(a) >= 0 && p[a] !== true; }); }
-  function isWaiting(p) { return p.status === 'pending' || p.status === 'approved' && wants(p).length > 0; }
-  async function decide(p, status, spec, tooling) {
-    var d = { status: status, spec: !!spec, tooling: !!tooling };
-    d.asked = (p.asked || []).filter(function (a) { return status !== 'approved' || d[a]; });   // an answered request stops counting as new
+  function mine(p) { return appOf(p.email) === app; }
+  function isWaiting(p) { return mine(p) && p.status === 'pending'; }
+  async function decide(p, status) {
+    var d = { status: status, spec: false, tooling: false, asked: status === 'pending' ? [app] : [] };
+    d[app] = status === 'approved';
     await commit(p.id, d, false, 'decidedAt'); await loadPeople();
+  }
+  async function removeLogin(p) {
+    await store(ROOT + '/logins/' + p.id, { method: 'DELETE' });   // from this moment the login opens nothing
+    var full = true;
+    try { await script({ action: 'deleteLogin', uid: p.id }); } catch (e) { full = false; }
+    await loadPeople();
+    return full ? 'Deleted ' + (p.name || toUser(p.email)) + '.' : (p.name || toUser(p.email)) + ' can’t get in anymore. Google didn’t erase the username, so it can’t be used again for a new login.';
   }
   function badge() {
     document.querySelectorAll('.login-badge').forEach(function (b) { b.textContent = waiting || ''; b.hidden = !(owner && waiting); });
@@ -198,7 +223,7 @@
     '.lg button{font:inherit;font-weight:600;min-height:46px;padding:10px 16px;border-radius:10px;border:1px solid #9aa8b6;background:#fff;color:#1a2733;cursor:pointer}.lg button.p{background:#0d3f7a;border-color:#0d3f7a;color:#fff}.lg button.bad{color:#a3211b;border-color:#d9a5a2}' +
     '.lg button.w{width:100%;margin-top:14px}.lg button.l{border:0;background:none;color:#0d5cb0;padding:8px 0}.lg button:disabled{opacity:.55}.lg :focus-visible{outline:3px solid #6aa7e2;outline-offset:2px}' +
     '.lg .err{color:#a3211b;font-weight:600;margin:12px 0 0;min-height:1.4em}.lg .row{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}' +
-    '.lg .one{border:1px solid #d5dde6;border-radius:12px;padding:12px 14px;margin-bottom:10px}.lg .one b,.lg .one small{display:block;overflow-wrap:anywhere}.lg .one small{color:#4a5968}.lg .one label{display:flex;align-items:center;gap:10px;min-height:44px}.lg .one input{width:22px;height:22px;margin:0;padding:0}' +
+    '.lg .one{border:1px solid #d5dde6;border-radius:12px;padding:12px 14px;margin-bottom:10px}.lg .one b,.lg .one small{display:block;overflow-wrap:anywhere}.lg .one small{color:#4a5968}.lg .one .row,.lg .one input{margin-top:10px}.lg .row.start{justify-content:flex-start}.lg .tabs{display:flex;gap:8px;margin:0 0 14px}.lg .ok{color:#1c6b33;font-weight:600}.lg .one ul{margin:6px 0 0;padding-left:18px;overflow-wrap:anywhere}.lg .one a{color:#0d5cb0;overflow-wrap:anywhere}' +
     '.login-badge{display:inline-block;min-width:20px;padding:0 5px;border-radius:10px;background:#c5221f;color:#fff;font:700 13px/20px system-ui,sans-serif;text-align:center}.login-badge[hidden]{display:none!important}.iconbtn .login-badge{position:absolute;top:-4px;right:-4px}';
   function el(tag, props, kids) {
     var n = document.createElement(tag); Object.keys(props || {}).forEach(function (k) { if (k in n) n[k] = props[k]; else n.setAttribute(k, props[k]); });
@@ -220,35 +245,36 @@
     var box = el('div', { className: 'lg-box' }); root.appendChild(box);
     box.appendChild(el('h1', { textContent: APPS[app] }));
     if (state === 'signin') return form(box, kept);
-    var text = { start: 'Opening…', checking: 'Checking your login…', pending: 'Your login is waiting for the owner to approve it. This page opens by itself once that’s done.', blocked: 'This login doesn’t have access. Ask the owner if you think that’s a mistake.', error: note }[state];
+    var text = { start: 'Opening…', checking: 'Checking your login…', pending: 'Your login is waiting for the administrator to approve it. This page opens by itself once that’s done.', blocked: 'This login doesn’t have access. Ask the administrator if you think that’s a mistake.', removed: 'This login has no access. The administrator may have removed it.', other: 'This login is not for ' + APPS[app] + '. Each app has its own logins. Tap Use a different login, then First time? Create a login.', error: note }[state];
     box.appendChild(el('p', { textContent: text, role: 'status' }));
     if (session) box.appendChild(el('p', { textContent: 'Signed in as ' + toUser(session.email) }));
-    if (state === 'pending' || state === 'error' || state === 'blocked') {
+    if (state === 'removed') { var ask = el('button', { className: 'p w', textContent: 'Ask for access again' }); ask.onclick = function () { ask.disabled = true; fresh = session.uid; check(); }; box.appendChild(ask); }
+    if (/^(pending|error|blocked|removed|other)$/.test(state)) {
       var again = el('button', { className: 'p w', textContent: 'Check again' }); again.onclick = function () { again.disabled = true; check().finally(function () { again.disabled = false; }); }; box.appendChild(again);
       var out = el('button', { className: 'w', textContent: 'Use a different login' }); out.onclick = signOut; box.appendChild(out);
     }
   }
   function form(box, kept) {
-    box.appendChild(el('p', { textContent: signup ? 'Create your login. The owner has to approve it before you can use the app.' : 'Sign in to continue.' }));
+    box.appendChild(el('p', { textContent: signup ? 'Create your login for ' + APPS[app] + '. The administrator has to approve it before you can use the app.' : 'Sign in to continue.' }));
     var f = el('form'), name = el('input', { className: 't', id: 'lgName', autocomplete: 'name', maxLength: 80 });
     var user = el('input', { className: 't', id: 'lgUser', autocomplete: 'username', autocapitalize: 'none', spellcheck: false, value: kept || '' });
     var pass = el('input', { className: 't', id: 'lgPass', type: 'password', autocomplete: signup ? 'new-password' : 'current-password' });
     var err = el('p', { className: 'err', textContent: note, role: 'alert' }), go = el('button', { className: 'p w', type: 'submit', textContent: signup ? 'Create login' : 'Sign in' });
     function field(label, input, hint) { f.appendChild(el('label', { className: 'f', htmlFor: input.id, textContent: label })); f.appendChild(input); if (hint) f.appendChild(el('small', { textContent: hint })); }
     if (signup) field('Your name', name);
-    field('Username or email', user, signup ? 'With an email you can reset a forgotten password yourself.' : '');
+    field('Username', user, signup ? '3 to 30 letters and numbers. This login is only for ' + APPS[app] + '.' : '');
     field('Password', pass, signup ? 'At least 8 characters.' : '');
     f.appendChild(err); f.appendChild(go); box.appendChild(f);
     f.onsubmit = async function (e) {
       e.preventDefault(); if (go.disabled) return;
       var em = toEmail(user.value), pw = pass.value, nm = name.value.replace(/\s+/g, ' ').trim();
-      if (signup && !nm) { err.textContent = 'Type your name so the owner knows who you are.'; name.focus(); return; }
-      if (!em) { err.textContent = 'Use an email, or a username with 3 to 30 letters and numbers.'; user.focus(); return; }
+      if (signup && !nm) { err.textContent = 'Type your name so the administrator knows who you are.'; name.focus(); return; }
+      if (!em || signup && !appOf(em)) { err.textContent = 'Use a username with 3 to 30 letters and numbers, not an email.'; user.focus(); return; }
       if (!pw || signup && pw.length < 8) { err.textContent = signup ? 'Use a password with at least 8 characters.' : 'Type your password.'; pass.focus(); return; }
       go.disabled = true; err.textContent = '';
       try {
         keep(await account(signup ? 'signUp' : 'signInWithPassword', Object.assign({ email: em, password: pw, returnSecureToken: true }, signup ? { displayName: nm } : {})), nm);
-        signup = false; set('checking'); await check();
+        if (signup) fresh = session.uid; signup = false; set('checking'); await check();
       } catch (x) { err.textContent = words(x); go.disabled = false; }
     };
     var swap = el('button', { className: 'l', type: 'button', textContent: signup ? 'I already have a login' : 'First time? Create a login' });
@@ -256,8 +282,8 @@
     var lost = el('button', { className: 'l', type: 'button', textContent: 'Forgot password' });
     lost.onclick = async function () {
       var em = toEmail(user.value);
-      if (!em) { err.textContent = 'Type your email first, then tap Forgot password.'; user.focus(); return; }
-      if (toUser(em) !== em) { err.textContent = 'A username login has no email to send a reset to. Ask the owner.'; return; }
+      if (!em) { err.textContent = 'Type your username first, then tap Forgot password.'; user.focus(); return; }
+      if (toUser(em) !== em) { err.textContent = 'Ask the administrator to give you a new password.'; return; }
       lost.disabled = true;
       try { await account('sendOobCode', { requestType: 'PASSWORD_RESET', email: em }); err.textContent = 'If that email has a login, a reset link is on its way.'; }
       catch (x) { err.textContent = x.code === 'EMAIL_NOT_FOUND' ? 'If that email has a login, a reset link is on its way.' : words(x); }
@@ -266,48 +292,73 @@
     box.appendChild(el('div', { className: 'row' }, [swap, signup ? null : lost]));
     (signup ? name : user).focus();
   }
-  function signOut() { if (panel) closePanel(); forget(); signup = false; set('signin'); }
+  function signOut() { if (panel) closePanel(); fresh = ''; lastSeen = 0; forget(); signup = false; set('signin'); }
 
-  function closePanel() { if (panel) panel.remove(); panel = null; }
-  function openPanel() {
+  function closePanel() { if (panel) panel.remove(); panel = null; said = ''; }
+  function openPanel(which) {
     if (panel || state !== 'in') return;
-    panel = layer(); paintPanel('');
-    if (owner) loadPeople().then(function () { paintPanel(''); }, function (e) { paintPanel(words(e)); });
+    tab = +which || 0; panel = layer(); paintPanel('');
+    if (owner) loadPeople().then(function () { if (!tab) paintPanel(''); }, function (e) { if (!tab) paintPanel(words(e)); });
   }
   function paintPanel(err) {
     if (!panel) return; panel.textContent = '';
     var box = el('div', { className: 'lg-box wide' }), x = el('button', { textContent: 'Close' }); x.onclick = closePanel; panel.appendChild(box);
-    box.appendChild(el('div', { className: 'row' }, [el('h1', { textContent: owner ? 'Logins' : 'Your login' }), x]));
-    box.appendChild(el('p', { textContent: 'Signed in as ' + toUser(session && session.email) + (owner ? ' (owner)' : '') }));
-    box.appendChild(el('p', { className: 'err', textContent: err || '', role: 'alert', hidden: !err }));
+    box.appendChild(el('div', { className: 'row' }, [el('h1', { textContent: owner ? 'Administrator' : 'Your login' }), x]));
+    box.appendChild(el('p', { textContent: APPS[app] + ' · signed in as ' + (owner ? toUser(session && session.email) : (session && session.name || '') + ' (' + toUser(session && session.email) + ')') }));
+    if (owner && tabs.length) box.appendChild(el('div', { className: 'tabs' }, ['Logins'].concat(tabs.map(function (t) { return t.title; })).map(function (t, i) {
+      var b = el('button', { textContent: t, className: i === tab ? 'p' : '' }); b.setAttribute('aria-pressed', i === tab); b.onclick = function () { tab = i; said = ''; paintPanel(''); }; return b;
+    })));
+    box.appendChild(el('p', { className: err ? 'err' : 'ok', textContent: err || said, role: 'status', hidden: !err && !said }));
+    if (owner && tab && tabs[tab - 1]) {
+      var body = el('div'); box.appendChild(body); tabs[tab - 1].draw(body, { el: el, ask: ask, words: words, script: script }); return;
+    }
     if (owner) {
-      group(box, 'Waiting for you', people.filter(isWaiting), 'Nobody is waiting.');
-      group(box, 'Approved', people.filter(function (p) { return p.status === 'approved' && !isWaiting(p); }), 'Nobody yet.');
-      var b = people.filter(function (p) { return p.status === 'blocked'; }); if (b.length) group(box, 'Blocked', b);
+      var all = people.filter(mine), old = people.filter(function (p) { return !appOf(p.email); });
+      group(box, 'Waiting for you', all.filter(isWaiting), 'Nobody is waiting.');
+      group(box, 'Approved', all.filter(function (p) { return p.status === 'approved'; }), 'Nobody yet.');
+      var b = all.filter(function (p) { return p.status === 'blocked'; }); if (b.length) group(box, 'Blocked', b);
+      if (old.length) group(box, 'Old shared logins (no longer work)', old);
     }
     var out = el('button', { className: 'w', textContent: 'Sign out' }); out.onclick = signOut; box.appendChild(out);
   }
+  // Second tap to confirm, on the button itself.
+  function ask(btn, text, go) {
+    var was = btn.textContent, t = 0;
+    btn.onclick = function () {
+      if (btn.textContent === text) { clearTimeout(t); go(); return; }
+      btn.textContent = text; t = setTimeout(function () { btn.textContent = was; }, 5000);
+    };
+    return btn;
+  }
+  function when(v) { var d = new Date(v); return isNaN(d) ? '' : d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }); }
   function group(box, title, list, none) {
     box.appendChild(el('h2', { textContent: title + (list.length ? ' (' + list.length + ')' : '') }));
     if (!list.length) box.appendChild(el('p', { textContent: none }));
     list.forEach(function (p) {
-      var card = el('div', { className: 'one' }), want = isWaiting(p), when = new Date(p.at), picks = {};
-      card.appendChild(el('b', { textContent: p.name || toUser(p.email) }));
-      card.appendChild(el('small', { textContent: toUser(p.email) + (isNaN(when) ? '' : ' · asked ' + when.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })) }));
-      function run(status) {
-        var s = picks.spec && picks.spec.checked, t = picks.tooling && picks.tooling.checked;
-        if (status === 'approved' && !s && !t) { paintPanel('Tick at least one app, or use Block.'); return; }
+      var card = el('div', { className: 'one' }), row = el('div', { className: 'row start' }), who = p.name || toUser(p.email);
+      card.appendChild(el('b', { textContent: who }));
+      card.appendChild(el('small', { textContent: 'Username: ' + toUser(p.email) }));
+      card.appendChild(el('small', { textContent: (when(p.at) ? 'Asked ' + when(p.at) : '') + (when(p.seen) ? ' · last here ' + when(p.seen) : '') }));
+      function run(job, done) {
         card.querySelectorAll('button,input').forEach(function (n) { n.disabled = true; });
-        decide(p, status, status === 'approved' && s, status === 'approved' && t).then(function () { paintPanel(''); }, function (e) { paintPanel(words(e)); });
+        job.then(function (m) { said = typeof m === 'string' ? m : done || ''; paintPanel(''); }, function (e) { paintPanel(words(e)); });
       }
-      if (p.status !== 'blocked') Object.keys(APPS).forEach(function (a) {
-        picks[a] = el('input', { type: 'checkbox', checked: p[a] === true || want && wants(p).indexOf(a) >= 0 });
-        card.appendChild(el('label', {}, [picks[a], APPS[a]]));
-      });
-      var yes = el('button', { className: 'p', textContent: p.status === 'blocked' ? 'Unblock' : want ? 'Approve' : 'Save' });
-      yes.onclick = function () { run(p.status === 'blocked' ? 'pending' : 'approved'); };
-      var no = el('button', { className: 'bad', textContent: 'Block' }); no.onclick = function () { run('blocked'); };
-      card.appendChild(el('div', { className: 'row' }, [yes, p.status === 'blocked' ? null : no])); box.appendChild(card);
+      function button(text, cls, f) { var n = el('button', { className: cls || '', textContent: text }); n.onclick = f; row.appendChild(n); return n; }
+      if (mine(p)) {
+        if (p.status === 'pending') button('Approve', 'p', function () { run(decide(p, 'approved'), 'Approved ' + who + '.'); });
+        if (p.status === 'blocked') button('Unblock', 'p', function () { run(decide(p, 'approved'), who + ' can come in again.'); });
+        else button('Block', '', function () { run(decide(p, 'blocked'), 'Blocked ' + who + '.'); });
+        if (p.status === 'approved') button('New password', '', function () {
+          row.hidden = true;
+          var i = el('input', { className: 't', type: 'text', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, placeholder: 'At least 8 characters' }), ok = el('button', { className: 'p', textContent: 'Save password' }), no = el('button', { textContent: 'Cancel' });
+          i.setAttribute('aria-label', 'New password for ' + who);
+          ok.onclick = function () { if (i.value.length < 8) { i.focus(); return; } run(script({ action: 'setPassword', uid: p.id, password: i.value }), 'New password saved for ' + who + '. Tell them what it is.'); };
+          no.onclick = function () { paintPanel(''); };
+          card.appendChild(i); card.appendChild(el('div', { className: 'row start' }, [ok, no])); i.focus();
+        });
+      }
+      ask(button('Delete', 'bad'), 'Tap again to delete', function () { run(removeLogin(p)); });
+      card.appendChild(row); box.appendChild(card);
     });
   }
 
@@ -318,13 +369,18 @@
   window.Login = {
     // Resolves once this person may use the app. The login screen stays on top until then.
     start: function (which) {
-      app = which; var p = new Promise(function (r) { resolveStart = r; }), a = remembered();
+      app = which;
+      S_KEY += '.' + app; A_KEY += '.' + app;   // both apps can be on one web address (GitHub Pages)
+      session = read(S_KEY) || read('login.session'); if (session) write(S_KEY, session); try { localStorage.removeItem('login.session'); localStorage.removeItem('login.access'); } catch (e) {}
+      var p = new Promise(function (r) { resolveStart = r; }), a = remembered();
       if (!session) set('signin');
       else if (a) { owner = !!a.owner; set('in'); check(); }   // approved here before: open now, check behind it
       else { set('checking'); check(); }
       tick(); return p;
     },
-    token: token, open: openPanel, signOut: signOut,
+    token: token, open: function () { openPanel(0); }, signOut: signOut, store: store, root: ROOT,
+    me: function () { return session ? { uid: session.uid, name: owner ? 'Administrator' : session.name || toUser(session.email) } : null; },
+    addTab: function (title, draw) { tabs.push({ title: title, draw: draw }); },
     allowed: function () { return state === 'in' && !!session; },
     isOwner: function () { return owner; },
     waiting: function () { return owner ? waiting : 0; },

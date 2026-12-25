@@ -698,6 +698,33 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').ca
 document.querySelectorAll('.loginBtn').forEach(function(b){b.onclick=function(){Login.open();};});
 draftReady=restore();
 Login.onChange(loginChanged);
+// Administrator: who uploaded what, with Remove and Put back (the photo goes to the Drive trash, so it can come back for 30 days).
+Login.addTab('Uploads', function (box, ui) {
+  var el=ui.el, msg=el('p',{className:'ok',role:'status',hidden:true}), list=el('div'), more=el('button',{className:'w',textContent:'Show older',hidden:true}), last=0;
+  [msg,list,more].forEach(function(n){box.appendChild(n);});
+  function tell(m,bad){msg.hidden=false;msg.className=bad?'err':'ok';msg.textContent=m;}
+  function why(e){return ui.words(e);}
+  function load(){
+    more.disabled=true; if(!last)tell('Loading…');
+    ui.script({action:'activity',before:last||undefined}).then(function(j){
+      msg.hidden=true; if(!last&&!j.list.length)tell('No uploads yet.');
+      j.list.forEach(function(r){last=r.row;card(r);}); more.hidden=!j.more; more.disabled=false;
+    },function(e){more.disabled=false;tell(why(e),true);});
+  }
+  function card(r){
+    var id=(/[-\w]{25,}/.exec(r.url)||[''])[0], n=el('div',{className:'one'}), d=new Date(r.at), row=el('div',{className:'row start'}), gone=r.status==='Removed';
+    n.appendChild(el('b',{textContent:r.file||r.part})); n.appendChild(el('small',{textContent:(r.by?'Uploaded by '+r.by:'Uploaded')+(isNaN(d)?'':' · '+d.toLocaleString([],{dateStyle:'medium',timeStyle:'short'}))+(gone?' · removed':'')}));
+    if(id&&!gone){row.appendChild(el('a',{href:'https://drive.google.com/file/d/'+id+'/view',target:'_blank',rel:'noopener',textContent:'Open photo'}));}
+    if(id){
+      var b=el('button',{className:gone?'':'bad',textContent:gone?'Put back':'Remove'});
+      var go=function(){b.disabled=true;ui.script({action:gone?'putBackPhoto':'removePhoto',row:r.row,id:id}).then(function(){r.status=gone?'Original':'Removed';var m=card(r);list.insertBefore(m,n);n.remove();},function(e){b.disabled=false;tell(why(e),true);msg.scrollIntoView();});};
+      if(gone)b.onclick=go;else ui.ask(b,'Tap again to remove',go);
+      row.appendChild(b);
+    }
+    n.appendChild(row); list.appendChild(n); return n;
+  }
+  more.onclick=load; load();
+});
 Login.start('spec');
 show('cam');
 loginChanged();
