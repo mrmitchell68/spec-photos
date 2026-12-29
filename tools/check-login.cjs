@@ -56,8 +56,8 @@ try{
     const snap=async()=>{await pat.waitForFunction(()=>document.querySelector('#video').videoWidth>0);const k=await pat.evaluate(()=>+document.querySelector('#badge').textContent);await pat.click('#shutter');await pat.waitForFunction(k=>+document.querySelector('#badge').textContent===k+1&&!document.querySelector('#shutter').classList.contains('wait'),k);};
     await snap();await pat.click('#done');await pat.fill('#part','CP-1');await pat.click('#upload');await pat.waitForFunction(()=>/1 saved to CP-1/.test(document.querySelector('#msg').textContent));assert.deepEqual(uploads,[{id,part:'CP-1'}]);
     // no signal: kept, then sent with Retry
-    await pat.click('#back');await snap();await pat.click('#done');await pat.fill('#part','CP-1');down=true;await pat.click('#upload');await pat.waitForFunction(()=>/Tap Retry upload/.test(document.querySelector('#msg').textContent),null,{timeout:30000});await shot(pat,'6-nosignal');
-    assert(await pat.locator('#shareDrive').isHidden(),'crew are not sent to their own Drive');down=false;await pat.click('#upload');await pat.waitForFunction(()=>/1 saved to CP-1/.test(document.querySelector('#msg').textContent));assert.equal(uploads.length,2);
+    await pat.evaluate(()=>{document.querySelector('#msg').textContent='';});await pat.click('#back');await snap();await pat.click('#done');await pat.fill('#part','CP-1');down=true;await pat.click('#upload');await pat.waitForFunction(()=>/1 photo waiting for signal/.test(document.querySelector('#up').textContent),null,{timeout:30000});await shot(pat,'6-nosignal');
+    down=false;await pat.click('#up');assert.equal(await pat.getByText('Share to Drive').count(),0,'crew are not sent to their own Drive');await pat.waitForFunction(()=>document.querySelector('#msg').textContent.includes('1 saved'));await pat.click('#savedBack');await pat.waitForFunction(()=>/1 saved to CP-1/.test(document.querySelector('#msg').textContent));assert.equal(uploads.length,2);
   }
   // approved people can open it without a signal
   down=true;await pat.reload();await inside(pat);down=false;
