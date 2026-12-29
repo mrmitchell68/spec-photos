@@ -1,10 +1,11 @@
 /* Spec Photos app service worker: lets the app open with no signal.
    Its own files: network first, saved copy when offline. Google sign-in library: saved copy first (the version is fixed).
-   Uploads, sign-in and Google Drive traffic are never touched. */
-const VERSION = 'spec-photos-v14';
+   Sign-in and Google Drive traffic pass through untouched. It also finishes uploads when the app is not on screen (sync event). */
+importScripts('upload-queue.js');   // SpecQueue: the upload line, shared with the page
+const VERSION = 'spec-photos-v15';
 const LEGACY = 'spec-photos-v2';
 const SDK_CACHE = 'spec-photos-firebase-sdk-v1';
-const SHELL = ['./', './index.html', './login.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
+const SHELL = ['./', './index.html', './login.js', './upload-queue.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 const SDK = 'https://www.gstatic.com/firebasejs/';
 
 self.addEventListener('install', (event) => {
@@ -51,4 +52,10 @@ self.addEventListener('fetch', (event) => {
       return (await cache.match(key, { ignoreSearch: true })) || new Response('Offline and not saved yet.', { status: 503, headers: { 'Content-Type': 'text/plain' } });
     }
   })());
+});
+// Android wakes this helper when there is signal, even with the app closed. It waits for its turn while the page is still uploading.
+// If photos are left (signal gone, or Android's time limit), the failed promise tells Android to try again later.
+self.addEventListener('sync', (event) => {
+  if (event.tag !== SpecQueue.TAG) return;
+  event.waitUntil(SpecQueue.run(SpecQueue.savedToken, null, true).catch((e) => { if (!e.auth) throw e; }));   // signed out: nothing to try again
 });
