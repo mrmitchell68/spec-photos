@@ -81,6 +81,12 @@ input{font:inherit;font-size:18px;padding:14px;border-radius:10px;border:1px sol
 [hidden],.screen:not(.on){display:none!important}
 #savedList button{margin:4px 8px 4px 0}#savedList a{display:block;padding:10px;color:#8ab4f8;overflow-wrap:anywhere}
 #savedList h3{margin:10px 0 0}
+#scrBtn{width:70px;padding:8px 2px;font-size:13px;line-height:1.25;background:#000a;border:1px solid #fff6}#scrBtn.act{background:#ffd54a;color:#000;font-weight:700}
+#cam.scr video{object-fit:contain}#guide{position:absolute;border:3px dashed #fff;border-radius:10px;pointer-events:none;z-index:2;display:none}#cam.scr #guide{display:block}#guide.ok{border:4px solid #34a853}
+#guide span{position:absolute;left:50%;bottom:calc(100% + 10px);transform:translateX(-50%);background:#000c;border-radius:14px;padding:7px 14px;font-weight:700;font-size:16px;white-space:nowrap}#guide.ok span{background:#188038}
+#shaky{position:absolute;left:12px;right:12px;bottom:262px;z-index:5;background:#b3261e;border-radius:14px;padding:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}#shaky b{flex:1 1 100%;font-size:17px}#shaky button{flex:1;min-height:48px}#shaky .go{background:#fff;color:#b3261e;font-weight:700}
+#grid .mk{position:absolute;left:5px;bottom:auto;top:5px;background:#000b;border-radius:10px;padding:3px 7px;font-size:13px;font-weight:700;pointer-events:none}#grid .mk.bad{background:#b3261e}#grid .sel .mk{left:36px}
+#fixPanel{display:flex;flex-wrap:wrap;gap:8px}#fixPanel b{flex:1 1 100%}#fixPanel button{flex:1 1 30%;min-height:48px;padding:10px 8px}
 </style></head><body>
 
 <!-- Same three pickers as the Tooling Job Log (inPhotoCam / inPhotoLib / inPhotoFiles), hidden the same way. -->
@@ -102,6 +108,8 @@ input{font:inherit;font-size:18px;padding:14px;border-radius:10px;border:1px sol
   </div>
   <div id="partTag"></div>
   <div id="camMsg"></div>
+  <div id="guide"><span id="guideTxt"></span></div>
+  <div id="shaky" role="alert" hidden><b id="shakyTxt"></b><button id="shakyKeep" type="button">Keep it</button><button id="shakyAgain" type="button" class="go">📷 Take it again</button></div>
   <div id="pickMenu" role="menu" hidden>
     <button id="pickCam" role="menuitem" type="button">📷 Take photo<small>Phone camera app</small></button>
     <button id="pickGal" role="menuitem" type="button">🖼️ Gallery<small>Photos on this phone</small></button>
@@ -111,7 +119,7 @@ input{font:inherit;font-size:18px;padding:14px;border-radius:10px;border:1px sol
   <div id="labels" class="chips" role="group" aria-label="Label for the next photos"></div>
   <div id="strip"></div>
   <div id="controls">
-    <span style="width:70px"></span>
+    <button id="scrBtn" type="button" aria-pressed="false">🖥<br>Screen</button>
     <button id="shutter" aria-label="Take photo"><span id="badge">0</span></button>
     <button id="done" class="pri" style="width:70px">Done</button>
   </div>
@@ -122,6 +130,7 @@ input{font:inherit;font-size:18px;padding:14px;border-radius:10px;border:1px sol
     <h2 id="revTitle" style="margin:0">Review</h2><button id="back">📷 Shoot more</button>
   </div>
   <div id="grid"></div>
+  <div id="fixPanel" hidden></div>
   <div id="labelPanel" hidden>
     <b id="labelHead"></b>
     <div id="revLabels" class="chips"></div>
@@ -147,6 +156,8 @@ input{font:inherit;font-size:18px;padding:14px;border-radius:10px;border:1px sol
 
 <script src="login.js"></script>
 <script src="upload-queue.js"></script>
+<script src="photo-tools.js"></script>
+<script src="photo-edit.js"></script>
 <script type="module">
 /* ---------- settings ---------- */
 var MAX = 2400, QUALITY = 0.85;
@@ -204,7 +215,7 @@ function fillParts(list) {
 
 /* ---------- waiting photos are kept on this phone until they upload ---------- */
 var store = SpecQueue.store;
-function photoRow(p) {return {id:p.id,blob:p.blob,thumb:p.thumb,at:p.at,label:p.label||'',archive:p.archive||null,send:p.send||null};}
+function photoRow(p) {return {id:p.id,blob:p.blob,thumb:p.thumb,at:p.at,label:p.label||'',archive:p.archive||null,send:p.send||null,orig:p.orig||null,adj:p.adj||null,warn:p.warn||''};}
 function keep(p) {return store('readwrite',function(s){return s.put(photoRow(p));});}
 function forget(id) { return store('readwrite', function (s) { return s.delete(id); }); }
 function restore() {
@@ -212,9 +223,10 @@ function restore() {
     var old=null, move=[];
     (rows || []).sort(function (a, b) { return (a.at||0) - (b.at||0); }).forEach(function (r) {
       if(r && r.id==='!batch-folder') old=r;
+      else if (r && r.archive && r.archive.until && r.archive.until < Date.now()) forget(r.id);   // an untouched original older than 30 days
       else if (r && r.id && r.blob) {
         var url=URL.createObjectURL(r.blob);
-        var rec={id:r.id,blob:r.blob,thumb:r.thumb,at:r.at,label:r.label||'',archive:r.archive,send:r.send||null,url:url,preview:r.thumb?URL.createObjectURL(r.thumb):url};
+        var rec={id:r.id,blob:r.blob,thumb:r.thumb,at:r.at,label:r.label||'',archive:r.archive,send:r.send||null,orig:r.orig||null,adj:r.adj||null,warn:r.warn||'',url:url,preview:r.thumb?URL.createObjectURL(r.thumb):url};
         (r.archive?archived:r.send?sending:photos).push(rec);
       }
     });
@@ -256,7 +268,7 @@ function stopCam() {
   ++camRequest; camOpening=false;
   if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
   var v=$('video'); if(v.srcObject){v.pause();v.srcObject=null;}
-  stream=null; track=null; grabber=null; torchOn=false; $('torch').classList.remove('act');
+  stream=null; track=null; grabber=null; watchScreen(false); torchOn=false; $('torch').classList.remove('act');
 }
 function apply(c) { return track ? track.applyConstraints({ advanced: [c] }).catch(function () {}) : Promise.resolve(); }
 function hqOn() { return !!grabber && (android ? pref('specHqAndroidFrameV3') === '1' : pref('specHq') !== '0'); }
@@ -273,6 +285,7 @@ function setupTrack(s) {
     $('zoomVal').textContent = (+z.value).toFixed(1) + 'x';
     $('zoomWrap').style.display = 'flex';
   } else $('zoomWrap').style.display = 'none';
+  if (screenMode) setScreen(true);
 }
 function paintHq() { $('hq').classList.toggle('act', hqOn()); $('hq').textContent = hqOn() ? 'HQ on' : 'HQ off'; }
 function paintPartTag() {
@@ -353,28 +366,83 @@ function blobToJpeg(blob, maxSide) {
   });
 }
 function frameJpeg() { var v = $('video'); return toBlob(v, v.videoWidth, v.videoHeight); }
+// Four quick frames, the sharpest one is kept. A hand moves in between, so one of them is nearly always steadier than the others.
+async function sharpJpeg() {
+  await steady(); var v = $('video'), W = v.videoWidth, H = v.videoHeight, s = Math.min(1, MAX / Math.max(W, H)), best = null, top = -1, spare = null;
+  if (!W) throw new Error('Camera frame is not ready');
+  for (var n = 0; n < 4; n++) {
+    if (n) await nextFrame(v); if (!stream) break;
+    var c = spare || document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true }); c.width = Math.round(W * s); c.height = Math.round(H * s); g.drawImage(v, 0, 0, c.width, c.height);
+    var w = Math.min(900, c.width), h = Math.min(900, c.height), k = PhotoTools.crisp(g.getImageData((c.width - w) >> 1, (c.height - h) >> 1, w, h));
+    if (k > top) { spare = best; best = c; top = k; } else spare = c;
+  }
+  if (!best) throw new Error('Camera closed'); var b = await toBlob(best, best.width, best.height); best.width = 1; if (spare) spare.width = 1; return b;
+}
+function nextFrame(v) { return Promise.race([wait(160), v.requestVideoFrameCallback ? new Promise(function (r) { v.requestVideoFrameCallback(function () { setTimeout(r, 25); }); }) : wait(60)]); }
+// The phone's motion sensor: waits (at most 0.9 s) for the hand to be still
+var spin = 0, spinAt = 0;
+window.addEventListener('devicemotion', function (e) { var r = e.rotationRate; if (!r || r.alpha == null) return; spin = spin * .6 + Math.hypot(r.alpha, r.beta, r.gamma) * .4; spinAt = Date.now(); });
+async function steady() { var t = Date.now(); while (Date.now() - spinAt < 500 && spin > 5 && Date.now() - t < 900) { $('guideTxt').textContent = 'Hold still…'; await wait(40); } }
+// Looks at the saved shot afterwards, so the next shot never has to wait
+async function checkShot(p) {
+  try {
+    var d = await PhotoEdit.pixels(p.blob, 2400), w = Math.min(1500, d.width), h = Math.min(1500, d.height), c = new ImageData(w, h), x = (d.width - w) >> 1, y = (d.height - h) >> 1; for (var i = 0; i < h; i++) c.data.set(d.data.subarray(((y + i) * d.width + x) * 4, ((y + i) * d.width + x + w) * 4), i * w * 4);
+    var r = PhotoTools.check(c), t = r.blurry ? 'Blurry' : r.doubled ? 'Shaky: your hand moved' : '';
+    if (!t && p.shotScreen) { var s = PhotoTools.screen(await PhotoEdit.pixels(p.blob, 160)); if (s && s.cut.length) t = 'The ' + s.cut.join(' and ') + ' of the screen is cut off'; }
+    if (!t || photos.indexOf(p) < 0) return; p.warn = t; if (!busy) await keep(p); if (current() === 'review') { if (!busy) renderReview(); return; }
+    if (current() === 'cam' && photos[photos.length - 1] === p) { $('shakyTxt').textContent = '⚠ ' + t; $('shaky').hidden = false; $('shaky').p = p; if (navigator.vibrate) navigator.vibrate([60, 60, 60]); }
+  } catch (e) {}   // the check is only help: the photo is already saved
+}
+function hideShaky() { $('shaky').hidden = true; $('shaky').p = null; }
+
+/* ---------- press screen mode ----------
+   Shows the whole picture with a frame to fill, makes the picture darker so bright letters don't smear, and says what to change. */
+var screenMode = false, scrTimer = 0, labelWas = '', scrCv = document.createElement('canvas');
+function setScreen(on) {
+  var was = screenMode; screenMode = on; $('cam').classList.toggle('scr', on); $('scrBtn').classList.toggle('act', on); $('scrBtn').setAttribute('aria-pressed', String(on));
+  if (on && !was) { labelWas = nowLabel; nowLabel = 'Press screen'; } else if (!on && was && nowLabel === 'Press screen') nowLabel = labelWas;
+  var e = caps.exposureCompensation; if (e && e.max > e.min) apply({ exposureCompensation: on ? Math.max(e.min, -1) : Math.min(e.max, Math.max(e.min, 0)) });
+  if (on && torchOn) $('torch').onclick();
+  paintLabels(); paintPartTag(); watchScreen(on);
+}
+function watchScreen(on) { clearTimeout(scrTimer); if (on) look(); }
+function look() {
+  clearTimeout(scrTimer); var v = $('video'), g = $('guide'), t = 'Fill the frame with the screen', ok = false; if (!screenMode || !stream || current() !== 'cam') return;
+  if (v.videoWidth) {
+    var R = v.getBoundingClientRect(), k = Math.min(R.width / v.videoWidth, R.height / v.videoHeight), W = v.videoWidth * k, H = v.videoHeight * k, w = Math.min(W * .94, H * .9 * 1.55), h = w / 1.55; g.style.width = w + 'px'; g.style.height = h + 'px'; g.style.left = (R.width - w) / 2 + 'px'; g.style.top = (R.height - h) / 2 + 'px';
+    scrCv.width = 160; scrCv.height = Math.round(160 * v.videoHeight / v.videoWidth); var q = scrCv.getContext('2d', { willReadFrequently: true }); q.drawImage(v, 0, 0, scrCv.width, scrCv.height); var d = q.getImageData(0, 0, scrCv.width, scrCv.height), s = PhotoTools.screen(d);
+    if (s) {
+      var n = 0, c = 0; for (var y = Math.floor(s.y0 * d.height); y < s.y1 * d.height; y++) for (var x = Math.floor(s.x0 * d.width); x < s.x1 * d.width; x++) { var i = (y * d.width + x) * 4; n++; if (d.data[i + 2] > 150) c++; }
+      if (s.cut.length) t = 'Move back: ' + s.cut.join(' and ') + ' cut off'; else if (s.fill < .72) t = 'Move closer'; else if (c > n * .04) t = 'Reflection: step to the side'; else { t = '✓ Good. Hold still and shoot'; ok = true; }
+    }
+  }
+  if (!shooting) { $('guideTxt').textContent = t; g.classList.toggle('ok', ok); } scrTimer = setTimeout(look, 400);
+}
 // A still photo that takes longer than 5 s, or fails, falls back to a frame of the preview so a shot is never lost.
 function stillJpeg() {
   var timeout = new Promise(function (_, rej) { setTimeout(function () { rej(new Error('slow')); }, 5000); });
   return Promise.race([grabber.takePhoto(), timeout]).then(blobToJpeg).catch(function () { return frameJpeg(); });
 }
-async function addPhoto(blob, label) {
-  var p={id:newId(),blob:blob,at:Date.now(),label:label||''};
+async function addPhoto(blob, label, scr) {
+  var p={id:newId(),blob:blob,at:Date.now(),label:label||'',shotScreen:!!scr};
   if(p.label) { try { p.blob=blob=await labelJpeg(blob,p.label); } catch(e) { p.label=''; } }
   try { p.thumb=await blobToJpeg(blob,480); } catch(e) {}
   await keep(p); // no "saved" thumbnail before the photo write finishes
   p.url=URL.createObjectURL(blob); p.preview=p.thumb?URL.createObjectURL(p.thumb):p.url;
-  photos.push(p); syncStrip();
+  photos.push(p); syncStrip(); return p;
 }
-function shoot() {
+function shoot(instead) {
   var v = $('video');
   if (!stream || v.readyState<2 || !v.videoWidth) { camMsg('Camera not ready. Use ➕ Add or allow camera access.'); return; }
   if(shooting||busy)return;
-  var label = nowLabel;   // the label picked when the button was pressed
+  var label = nowLabel, scr = screenMode;   // the label picked when the button was pressed
+  hideShaky();
   shooting = true; $('shutter').classList.add('wait');
   $('flash').style.opacity = 1; setTimeout(function () { $('flash').style.opacity = 0; }, 90);
   if (navigator.vibrate) navigator.vibrate(30);
-  (hqOn() ? stillJpeg() : frameJpeg()).then(function (b) { return addPhoto(b, label); })
+  (hqOn() && !scr ? steady().then(stillJpeg) : sharpJpeg()).then(function (b) { return addPhoto(b, label, scr); }).then(async function (p) {
+      var i = instead ? photos.indexOf(instead) : -1; if (i >= 0) { await forget(instead.id); photos.splice(i, 1); closePhoto(instead); syncStrip(); }
+      setTimeout(function () { checkShot(p); }, 60); })
     .catch(function (e) { banner('Photo not taken: ' + (e.message || e)); })
     .then(function () { shooting = false; $('shutter').classList.remove('wait'); });
 }
@@ -447,6 +515,41 @@ async function applyLabel(t) {
   finally { busy = false; renderReview(); }
 }
 
+/* ---------- editing (photo-tools.js, photo-edit.js) ----------
+   p.orig = the untouched picture, p.adj = the edit. The original can come back any time before sending, and stays on this phone for 30 days after. */
+var matchFor = null;
+async function setEdit(p, adj) {
+  var src = p.orig || p.blob, none = PhotoEdit.plain(adj), blob = none ? src : await PhotoEdit.make(src, adj), row = Object.assign({}, p); if (none && !p.orig) return;
+  blob = await labelJpeg(blob, p.label); row.blob = blob; row.adj = none ? null : PhotoEdit.clean(adj); row.orig = none ? null : src; try { row.thumb = await blobToJpeg(blob, 480); } catch (e) { row.thumb = null; }
+  await keep(row); closePhoto(p); p.blob = row.blob; p.adj = row.adj; p.orig = row.orig; p.thumb = row.thumb; p.url = URL.createObjectURL(blob); p.preview = p.thumb ? URL.createObjectURL(p.thumb) : p.url;
+}
+// runs one edit over many photos; get(p) gives the edit, or null to leave that photo alone
+async function editAll(L, get, done) {
+  if (busy || !L.length) return; busy = true; var n = 0, skipped = 0; renderReview();
+  try { for (var i = 0; i < L.length; i++) { msg('Working on ' + (i + 1) + ' of ' + L.length + '…'); var a = await get(L[i]); if (a) { await setEdit(L[i], a); n++; } else skipped++; await wait(10); } picked = {}; msg(done(n, skipped)); }
+  catch (e) { msg('Could not finish: ' + (e.message || e) + '. Your photos are still here.', true); }
+  finally { busy = false; syncStrip(); renderReview(); }
+}
+function keepShape(p, a) { var o = PhotoEdit.clean(a), b = p.adj || {}; o.turn = b.turn || 0; o.angle = b.angle || 0; o.crop = b.crop || null; return o; }
+function isScreen(p) { return PhotoEdit.pixels(p.orig || p.blob, 160).then(function (d) { return !!PhotoTools.screen(d); }); }
+function tellSkipped(k) { return k ? ' ' + plural(k) + ' of a press screen left as shot: Tooling Job Log reads those best.' : ''; }
+async function matchTo(ref) {
+  var L = matchFor.filter(function (p) { return p !== ref; }); matchFor = null; if (!L.length) { renderReview(); return; }
+  var s = PhotoTools.stats(await PhotoEdit.pixels(ref.blob, 300));
+  editAll(L, async function (p) { if (await isScreen(p)) return null; var a = keepShape(p, {}); a.match = s; return a; }, function (n, k) { return '✅ ' + plural(n) + ' matched.' + tellSkipped(k); });
+}
+function paintFix() {
+  var box = $('fixPanel'), L = pickedPhotos(), n = L.length, all = n ? L : photos; box.hidden = !photos.length; box.innerHTML = '';
+  function add(t, fn, c) { var b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.disabled = busy; if (c) b.className = c; b.onclick = fn; box.appendChild(b); } var h = document.createElement('b'); box.appendChild(h);
+  if (matchFor) { h.textContent = 'Now tap the photo with the color you want'; add('Cancel', function () { matchFor = null; renderReview(); }); return; }
+  h.textContent = n ? 'Fix ' + (n === 1 ? 'this photo' : 'these ' + n + ' photos') : 'Fix photos';
+  add(n ? '✨ Auto fix' : '✨ Auto fix all', function () { editAll(all, async function (p) { var a = await PhotoEdit.auto(p.orig || p.blob); return PhotoEdit.plain(a) ? null : keepShape(p, a); }, function (n, k) { return '✅ ' + plural(n) + ' fixed.' + tellSkipped(k); }); }, 'pri');
+  if (n === 1) add('🎚 Adjust', function () { var p = L[0]; PhotoEdit.open(p.orig || p.blob, p.adj, { save: async function (a) { busy = true; try { await setEdit(p, a); } finally { busy = false; } picked = {}; syncStrip(); renderReview(); } }).catch(function (e) { banner(e.message || String(e)); }); });
+  if (n && photos.length > 1) add('🎨 Match color', function () { matchFor = L; paintFix(); });
+  if (n && !PhotoEdit.plain(PhotoEdit.look())) add('⭐ My look', function () { editAll(L, async function (p) { return await isScreen(p) ? null : keepShape(p, PhotoEdit.look()); }, function (n, k) { return '✅ My look on ' + plural(n) + '.' + tellSkipped(k); }); });
+  if (all.some(function (p) { return p.adj; })) add(n ? '↩ Original' : '↩ All originals', function () { editAll(all.filter(function (p) { return p.adj; }), function () { return {}; }, function (n) { return '↩ ' + plural(n) + ' back to the original.'; }); });
+}
+
 /* ---------- thumbnails + review ---------- */
 function syncStrip() {
   var st = $('strip'); st.innerHTML = '';
@@ -468,11 +571,12 @@ function renderReview() {
     };
     var lb=document.createElement('span'); lb.className='lb'+(p.label?'':' none'); lb.textContent=p.label||'No label';
     im.alt=p.label||'Photo without a label'; d.classList.toggle('sel',!!picked[p.id]); im.tabIndex=0; im.setAttribute('role','button'); im.setAttribute('aria-pressed',String(!!picked[p.id]));
-    im.onclick=function(){ if(busy)return; if(picked[p.id]) delete picked[p.id]; else picked[p.id]=1; d.classList.toggle('sel',!!picked[p.id]); im.setAttribute('aria-pressed',String(!!picked[p.id])); paintLabelPanel(); };
+    im.onclick=function(){ if(busy)return; if(matchFor){ matchTo(p); return; } if(picked[p.id]) delete picked[p.id]; else picked[p.id]=1; d.classList.toggle('sel',!!picked[p.id]); im.setAttribute('aria-pressed',String(!!picked[p.id])); paintLabelPanel(); paintFix(); };
+    if(p.warn||p.adj){ var mk=document.createElement('span'); mk.className='mk'+(p.warn?' bad':''); mk.textContent=p.warn?'⚠ '+p.warn.split(':')[0].replace(/^The .*/,'Cut off'):'✨ Edited'; d.appendChild(mk); }
     im.onkeydown=function(e){ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); im.onclick(); } };
     d.appendChild(im); d.appendChild(x); d.appendChild(lb); g.appendChild(d);
   });
-  paintLabelPanel();
+  paintLabelPanel(); paintFix();
   $('revTitle').textContent='Review ('+currentPhotos.length+')';
   $('part').disabled=$('back').disabled=busy;
   $('upload').disabled=busy||!currentPhotos.length;
@@ -497,8 +601,10 @@ async function upload(){
   var L=photos.slice(), at=Date.now(); if(!L.length)return;
   busy=true;renderReview();
   try{
-    var rows=L.map(function(p,i){return Object.assign({},p,{send:{part:part,at:at,i:i}});});
-    await store('readwrite',function(s){rows.forEach(function(p){s.put(photoRow(p));});});
+    var rows=L.map(function(p,i){return Object.assign({},p,{send:{part:part,at:at,i:i},orig:null,adj:null});});
+    var olds=[]; L.forEach(function(p,i){ if(p.orig) olds.push({id:newId(),blob:p.orig,at:p.at,label:p.label,archive:{at:at,part:part,name:fallbackName(part,at,i).replace(/\.jpg$/,'_original.jpg'),until:Date.now()+30*864e5}}); });
+    await store('readwrite',function(s){rows.concat(olds).forEach(function(p){s.put(photoRow(p));});});
+    olds.forEach(function(p){p.url=p.preview=URL.createObjectURL(p.blob);archived.push(p);}); matchFor=null;
     photos=photos.filter(function(p){return L.indexOf(p)<0;}); sending=sending.concat(rows); upTotal+=rows.length; picked={}; nowLabel='';   // the next part starts without a label
     msg(plural(rows.length)+' on the way to '+part+'. You can shoot more or open another app.'); upNote='';
     goUpload(true);
@@ -588,7 +694,7 @@ function renderSaved(){
     }
     add(box,p,fallbackName(p.send.part,p.send.at,p.send.i));
   });
-  archived.forEach(function(p){ add(group(p.archive.at+'|'+p.archive.part,p.archive.part,'Saved on this phone.'),p,p.archive.name); });
+  archived.forEach(function(p){ add(group(p.archive.at+'|'+p.archive.part,p.archive.part,p.archive.until?'Untouched originals of edited photos. They stay here for 30 days.':'Saved on this phone.'),p,p.archive.name); });
   if(!archived.length&&!sending.length) root.textContent='Nothing waiting and nothing saved.';
 }
 async function shareBatch(at){
@@ -613,7 +719,13 @@ function install() { if (!installEvt) return; installEvt.prompt(); installEvt.us
 /* ---------- start ---------- */
 $('bannerX').onclick = function () { $('banner').classList.remove('on'); };
 document.querySelectorAll('.install').forEach(function (b) { b.onclick = install; });
-$('shutter').onclick = shoot;
+$('shutter').onclick = function () { shoot(); };
+$('scrBtn').onclick = function () { setScreen(!screenMode); };
+$('shakyKeep').onclick = hideShaky;
+$('shakyAgain').onclick = function () {
+  var p = $('shaky').p; hideShaky(); if (shooting || busy) return; if (!p || photos.indexOf(p) < 0) { shoot(); return; }
+  shoot(p);   // the shaky one goes away only after the new one is saved
+};
 $('hq').onclick = function () { pref(android?'specHqAndroidFrameV3':'specHq',hqOn()?'0':'1'); paintHq(); };
 $('torch').onclick = function () { torchOn = !torchOn; apply({ torch: torchOn }); $('torch').classList.toggle('act', torchOn); };
 $('zoom').oninput = function () { setZoom(+this.value); };

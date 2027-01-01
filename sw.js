@@ -2,10 +2,10 @@
    Its own files: network first, saved copy when offline. Google sign-in library: saved copy first (the version is fixed).
    Sign-in and Google Drive traffic pass through untouched. It also finishes uploads when the app is not on screen (sync event). */
 importScripts('upload-queue.js');   // SpecQueue: the upload line, shared with the page
-const VERSION = 'spec-photos-v15';
+const VERSION = 'spec-photos-v16';
 const LEGACY = 'spec-photos-v2';
 const SDK_CACHE = 'spec-photos-firebase-sdk-v1';
-const SHELL = ['./', './index.html', './login.js', './upload-queue.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
+const SHELL = ['./', './index.html', './login.js', './upload-queue.js', './photo-tools.js', './photo-edit.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 const SDK = 'https://www.gstatic.com/firebasejs/';
 
 self.addEventListener('install', (event) => {
